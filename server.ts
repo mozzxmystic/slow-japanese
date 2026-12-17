@@ -367,12 +367,21 @@ async function startServer() {
         });
       }
 
-      items.sort(
-        (a, b) =>
+      const NUMBER_KANJI_ORDER = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '百', '千', '万', '円'];
+      items.sort((a, b) => {
+        const ai = NUMBER_KANJI_ORDER.indexOf(a.kanji);
+        const bi = NUMBER_KANJI_ORDER.indexOf(b.kanji);
+        if (ai !== -1 || bi !== -1) {
+          if (ai === -1) return 1;
+          if (bi === -1) return -1;
+          return ai - bi;
+        }
+        return (
           (a.grade ?? 99) - (b.grade ?? 99) ||
           (a.strokes ?? 99) - (b.strokes ?? 99) ||
           (a.freq ?? 9999) - (b.freq ?? 9999)
-      );
+        );
+      });
       result[lv] = items;
     }
 

@@ -1,0 +1,378 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Crosshair, Heart, Volume2, VolumeX, RotateCcw } from 'lucide-react';
+import type { JlptLevel, KanjiEntry } from '../types/lms';
+import { openSourceApi } from '../services/openSourceApi';
+import { soundEffects, speakJapanese } from '../utils/japanese';
+
+type GameState = 'TITLE_MENU' | 'PLAYING' | 'GAME_OVER';
+type PromptMode = 'meaning' | 'reading';
+
+interface DuckEntity {
+  id: string;
+  kanji: KanjiEntry;
+  x: number;
+  y: number;
+  speed: number;
+}
+
+interface KanjiDuckHuntProps {
+  highScore: number;
+  onSaveHighScore: (score: number) => void;
+  onLogStudyMinutes: (mins: number) => void;
+  layoutMode?: 'mobile' | 'desktop';
+}
+
+const LEVELS: (JlptLevel | 'ALL')[] = ['ALL', 'N5', 'N4', 'N3', 'N2', 'N1'];
+
+export const KanjiDuckHunt: React.FC<KanjiDuckHuntProps> = ({
+  highScore,
+  onSaveHighScore,
+  onLogStudyMinutes,
+  layoutMode = 'desktop',
+}) => {
+  const isMobile = layoutMode === 'mobile';
+  const [level, setLevel] = useState<JlptLevel | 'ALL'>('N5');
+  const [mode, setMode] = useState<PromptMode>('meaning');
+  const [pool, setPool] = useState<KanjiEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
+  const [score, setScore] = useState(0);
+  const [combo, setCombo] = useState(1);
+  const [lives, setLives] = useState(3);
+  const [timeLeft, setTimeLeft] = useState(60);
+  const [muted, setMuted] = useState(false);
+
+  const [target, setTarget] = useState<KanjiEntry | null>(null);
+  const [ducks, setDucks] = useState<DuckEntity[]>([]);
+  const [feedback, setFeedback] = useState<string>('');
+
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    openSourceApi
+      .getKanjiList(level, 200)
+      .then((res) => {
+        if (!active) return;
+        setPool(res.items);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : 'Failed to load OpenJLPT Kanji pool');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [level]);
+
+  const spawnRound = useCallback(
+    (sourcePool: KanjiEntry[]) => {
+      if (sourcePool.length < 4) return;
+      const shuffled = [...sourcePool].sort(() => Math.random() - 0.5);
+      const chosen = shuffled.slice(0, 4);
+      const chosenTarget = chosen[Math.floor(Math.random() * chosen.length)];
+      setTarget(chosenTarget);
+
+      const lanes = [20, 40, 60, 78];
+      setDucks(
+        chosen.map((item, idx) => {
+          const dir = idx % 2 === 0 ? 1 : -1;
+          return {
+            id: `${item.kanji}_${Date.now()}_${idx}`,
+            kanji: item,
+            x: dir === 1 ? -8 - idx * 12 : 108 + idx * 12,
+            y: lanes[idx],
+            speed: (0.22 + Math.random() * 0.2) * dir,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const startGame = () => {
+    if (pool.length < 4) return;
+    setScore(0);
+    setCombo(1);
+    setLives(3);
+    setTimeLeft(60);
+    setFeedback('Aim and click the duck carrying the matching Kanji.');
+    setGameState('PLAYING');
+    spawnRound(pool);
+  };
+
+  // Animation loop
+  useEffect(() => {
+    if (gameState !== 'PLAYING') return;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(40, now - last) / 16.67;
+      last = now;
+      setDucks((prev) =>
+        prev.map((d) => {
+          let nx = d.x + d.speed * dt;
+          if (d.speed > 0 && nx > 108) nx = -10;
+          if (d.speed < 0 && nx < -10) nx = 108;
+          return { ...d, x: nx };
+        })
+      );
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [gameState]);
+
+  // Countdown timer
+  useEffect(() => {
+    if (gameState !== 'PLAYING') return;
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          setGameState('GAME_OVER');
+          onLogStudyMinutes(4);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [gameState, onLogStudyMinutes]);
+
+  useEffect(() => {
+    if (score > highScore) {
+      onSaveHighScore(score);
+    }
+  }, [score, highScore, onSaveHighScore]);
+
+  const handleShootDuck = (duck: DuckEntity) => {
+    if (gameState !== 'PLAYING' || !target) return;
+    if (duck.kanji.kanji === target.kanji) {
+      soundEffects.play('hit');
+      const pts = 100 * combo;
+      setScore((s) => s + pts);
+      setCombo((c) => Math.min(5, c + 1));
+      const kun = duck.kanji.kunReadings[0];
+      const on = duck.kanji.onReadings[0];
+      const readingText = [
+        kun ? `Kun: ${kun.kana} (${kun.romaji})` : '',
+        on ? `On: ${on.kana} (${on.romaji})` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      setFeedback(
+        `Hit 「${duck.kanji.kanji}」 (${duck.kanji.meanings[0] || ''}) ${readingText ? `— ${readingText}` : ''} (+${pts} pts)`
+      );
+      speakJapanese(kun?.kana.replace(/[.-]/g, '') || on?.kana || duck.kanji.kanji);
+      spawnRound(pool);
+    } else {
+      soundEffects.play('miss');
+      setCombo(1);
+      setLives((l) => {
+        const next = l - 1;
+        if (next <= 0) {
+          setGameState('GAME_OVER');
+          onLogStudyMinutes(3);
+        }
+        return next;
+      });
+      setFeedback(
+        `Missed! 「${duck.kanji.kanji}」 means "${duck.kanji.meanings.slice(0, 2).join(', ')}"`
+      );
+    }
+  };
+
+  const targetPrompt = useMemo(() => {
+    if (!target) return '';
+    if (mode === 'meaning') {
+      return target.meanings.slice(0, 2).join(' / ') || target.kanji;
+    }
+    const kun = target.kunReadings[0];
+    const on = target.onReadings[0];
+    const parts: string[] = [];
+    if (kun) parts.push(`Kun: ${kun.kana} (${kun.romaji})`);
+    if (on) parts.push(`On: ${on.kana} (${on.romaji})`);
+    return parts.join('  ·  ') || target.meanings[0] || target.kanji;
+  }, [target, mode]);
+
+  return (
+    <div className={isMobile ? 'space-y-4' : 'space-y-5 pb-8'}>
+      {/* Control Header */}
+      <div className={`bg-white rounded-2xl border border-zinc-200 ${isMobile ? 'p-4 space-y-3' : 'p-5 flex flex-wrap items-center justify-between gap-4'}`}>
+        <div>
+          <h1 className={`${isMobile ? 'text-base' : 'text-xl'} font-bold text-zinc-900`}>Kanji Duck Hunt</h1>
+          <p className="text-xs text-zinc-500 mt-0.5">
+            Live OpenJLPT N5–N1 Kanji targets · Shoot the matching duck
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={level}
+            disabled={gameState === 'PLAYING'}
+            onChange={(e) => setLevel(e.target.value as JlptLevel | 'ALL')}
+            className="px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-semibold outline-none disabled:opacity-50"
+          >
+            {LEVELS.map((lv) => (
+              <option key={lv} value={lv}>
+                {lv === 'ALL' ? 'All Levels' : `JLPT ${lv}`}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={mode}
+            disabled={gameState === 'PLAYING'}
+            onChange={(e) => setMode(e.target.value as PromptMode)}
+            className="px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-semibold outline-none disabled:opacity-50"
+          >
+            <option value="meaning">Meaning</option>
+            <option value="reading">Kun/On + Romaji</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEffects.muted = !muted;
+              setMuted(!muted);
+            }}
+            className="px-3 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span>{muted ? 'Muted' : 'SFX'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Arena Canvas */}
+      <div className={`relative rounded-3xl overflow-hidden border-2 border-zinc-900 bg-gradient-to-b from-sky-200 via-sky-100 to-cyan-600 ${isMobile ? 'min-h-[390px]' : 'min-h-[460px]'} select-none cursor-crosshair`}>
+        {/* Top HUD */}
+        <div className="relative z-20 m-4 bg-white/95 backdrop-blur rounded-2xl px-4 py-3 border border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-4 text-xs font-bold tabular-nums">
+            <span className="px-3 py-1 rounded-lg bg-[#FFD21E] text-zinc-900">
+              Score: {score}
+            </span>
+            <span className="text-zinc-700">Combo: x{combo}</span>
+            <span className="flex items-center gap-1 text-rose-600">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Heart
+                  key={i}
+                  className={`w-4 h-4 ${i < lives ? 'fill-rose-500 text-rose-500' : 'text-zinc-300'}`}
+                />
+              ))}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4 text-xs font-bold tabular-nums">
+            <span className="text-zinc-500">Best: {Math.max(highScore, score)}</span>
+            <span
+              className={`px-3 py-1 rounded-lg ${
+                timeLeft <= 10 ? 'bg-rose-100 text-rose-700' : 'bg-zinc-100 text-zinc-800'
+              }`}
+            >
+              Time: {timeLeft}s
+            </span>
+          </div>
+        </div>
+
+        {/* Target Prompt Banner */}
+        {gameState === 'PLAYING' && target && (
+          <div className="relative z-20 mx-auto max-w-lg px-4">
+            <div className="bg-zinc-900 text-white rounded-2xl px-5 py-3 text-center border-2 border-[#FFD21E] shadow-lg">
+              <div className="text-[11px] font-semibold text-[#FFD21E]">
+                Target Kanji · JLPT {target.level}
+              </div>
+              <div className="text-base sm:text-lg font-bold mt-0.5">{targetPrompt}</div>
+            </div>
+          </div>
+        )}
+
+        {/* Active Ducks */}
+        {gameState === 'PLAYING' && (
+          <div className="relative w-full h-[290px] mt-2">
+            {ducks.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => handleShootDuck(d)}
+                style={{ left: `${d.x}%`, top: `${d.y}%` }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 group focus:outline-none duck-bob"
+              >
+                <div className="flex flex-col items-center">
+                  <div className="bg-white group-hover:bg-[#FFD21E] border-2 border-zinc-900 rounded-2xl w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center shadow-md transition-transform group-hover:scale-110">
+                    <span className="jp-font text-3xl sm:text-4xl font-bold text-zinc-950">
+                      {d.kanji.kanji}
+                    </span>
+                  </div>
+                  {/* Custom crisp SVG Duck */}
+                  <svg
+                    viewBox="0 0 64 40"
+                    className={`w-14 h-9 -mt-1.5 drop-shadow ${d.speed < 0 ? 'scale-x-[-1]' : ''}`}
+                  >
+                    <ellipse cx="30" cy="24" rx="20" ry="11" fill="#F59E0B" stroke="#18181B" strokeWidth="2.5" />
+                    <circle cx="44" cy="14" r="9" fill="#FBBF24" stroke="#18181B" strokeWidth="2.5" />
+                    <polygon points="52,13 62,16 52,19" fill="#EA580C" stroke="#18181B" strokeWidth="2" />
+                    <circle cx="46" cy="12" r="2" fill="#18181B" />
+                    <path d="M18 22 Q28 16 34 24" fill="none" stroke="#18181B" strokeWidth="2" />
+                  </svg>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Waterline */}
+        <div className="absolute bottom-0 left-0 right-0 h-14 bg-cyan-800/45 border-t border-cyan-300/40 pointer-events-none" />
+
+        {/* Title Menu / Game Over Modal */}
+        {gameState !== 'PLAYING' && (
+          <div className="absolute inset-0 z-30 bg-zinc-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl p-6 max-w-sm w-full text-center border border-zinc-200 shadow-xl space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#FFD21E] text-zinc-900 mx-auto flex items-center justify-center">
+                <Crosshair className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-zinc-900">
+                  {gameState === 'GAME_OVER' ? 'Round Complete' : 'Kanji Duck Hunt'}
+                </h2>
+                <p className="text-xs text-zinc-600 mt-1">
+                  {loading
+                    ? 'Loading OpenJLPT Kanji targets...'
+                    : loadError
+                    ? loadError
+                    : gameState === 'GAME_OVER'
+                    ? `Final Score: ${score} pts · Best: ${Math.max(highScore, score)} pts`
+                    : `${pool.length} live OpenJLPT Kanji loaded. Shoot the duck matching the prompt before time runs out.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loading || pool.length < 4}
+                onClick={startGame}
+                className="w-full py-3 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-900 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{gameState === 'GAME_OVER' ? 'Play Again' : 'Start Game'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Feedback Bar */}
+      {feedback && (
+        <div className="bg-white rounded-2xl px-4 py-3 border border-zinc-200 text-xs sm:text-sm font-semibold text-zinc-800">
+          {feedback}
+        </div>
+      )}
+    </div>
+  );
+};

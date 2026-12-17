@@ -1,0 +1,2418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>KiiroNihongo — Japanese LMS (N5–N1) & Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              yellow: '#FFD21E',
+              yellowDark: '#F2BE00',
+              cream: '#FFFDF5',
+              soft: '#F6F7FB',
+              ink: '#18181B',
+              muted: '#6B7280',
+            }
+          },
+          boxShadow: {
+            card: '0 8px 28px rgba(17, 24, 39, 0.06)',
+            nav: '0 -6px 24px rgba(17, 24, 39, 0.07)',
+            glow: '0 10px 25px rgba(255, 210, 30, 0.45)'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700;800&display=swap');
+    body {
+      font-family: 'Plus Jakarta Sans', 'Noto Sans JP', sans-serif;
+      background: #FFFDF5;
+      color: #18181B;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .jp-font { font-family: 'Noto Sans JP', sans-serif; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .perspective-1000 { perspective: 1000px; }
+    .transform-style-3d { transform-style: preserve-3d; }
+    .backface-hidden { backface-visibility: hidden; }
+    .rotate-y-180 { transform: rotateY(180deg); }
+    @keyframes floatDuck {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-7px); }
+    }
+    .duck-bob { animation: floatDuck 1.8s ease-in-out infinite; }
+    @keyframes waveSlide {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    .wave-anim { animation: waveSlide 6s linear infinite; }
+  </style>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="min-h-screen bg-[#FFFDF5] text-zinc-900 antialiased">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    // =========================================================================
+    // 1. SAFE STORAGE (localStorage + IndexedDB with Sandbox Fallback)
+    // =========================================================================
+    const memoryStore = new Map();
+    const memoryMedia = new Map();
+
+    const safeStorage = {
+      get(key, fallback) {
+        try {
+          const raw = window.localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch {
+          return memoryStore.has(key) ? memoryStore.get(key) : fallback;
+        }
+      },
+      set(key, val) {
+        try {
+          window.localStorage.setItem(key, JSON.stringify(val));
+        } catch {
+          memoryStore.set(key, val);
+        }
+      }
+    };
+
+    const mediaDB = {
+      dbPromise: null,
+      open() {
+        if (this.dbPromise) return this.dbPromise;
+        this.dbPromise = new Promise((resolve) => {
+          try {
+            if (!window.indexedDB) return resolve(null);
+            const req = window.indexedDB.open('KiiroNihongoMedia', 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+          } catch {
+            resolve(null);
+          }
+        });
+        return this.dbPromise;
+      },
+      async saveFile(file) {
+        const id = 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        const record = { id, name: file.name, type: file.type, size: file.size, blob: file };
+        const db = await this.open();
+        if (db) {
+          try {
+            await new Promise((res, rej) => {
+              const tx = db.transaction('files', 'readwrite');
+              tx.objectStore('files').put(record, id);
+              tx.oncomplete = res;
+              tx.onerror = rej;
+            });
+            return id;
+          } catch {}
+        }
+        memoryMedia.set(id, record);
+        return id;
+      },
+      async getFileUrl(id) {
+        if (!id || !id.startsWith('local_')) return null;
+        if (memoryMedia.has(id)) {
+          const rec = memoryMedia.get(id);
+          return { url: URL.createObjectURL(rec.blob), ...rec };
+        }
+        const db = await this.open();
+        if (!db) return null;
+        try {
+          const rec = await new Promise((res) => {
+            const tx = db.transaction('files', 'readonly');
+            const req = tx.objectStore('files').get(id);
+            req.onsuccess = () => res(req.result || null);
+            req.onerror = () => res(null);
+          });
+          if (!rec) return null;
+          return { url: URL.createObjectURL(rec.blob), ...rec };
+        } catch {
+          return null;
+        }
+      }
+    };
+
+    // =========================================================================
+    // 2. KANA -> ROMAJI CONVERTER & FURIGANA PARSER & AUDIO HELPERS
+    // =========================================================================
+    const KANA_MAP = {
+      'きゃ':'kya','きゅ':'kyu','きょ':'kyo','しゃ':'sha','しゅ':'shu','しょ':'sho',
+      'ちゃ':'cha','ちゅ':'chu','ちょ':'cho','にゃ':'nya','にゅ':'nyu','にょ':'nyo',
+      'ひゃ':'hya','ひゅ':'hyu','ひょ':'hyo','みゃ':'mya','みゅ':'myu','みょ':'myo',
+      'りゃ':'rya','りゅ':'ryu','りょ':'ryo','ぎゃ':'gya','ぎゅ':'gyu','ぎょ':'gyo',
+      'じゃ':'ja','じゅ':'ju','じょ':'jo','びゃ':'bya','びゅ':'byu','びょ':'byo',
+      'ぴゃ':'pya','ぴゅ':'pyu','ぴょ':'pyo','ふぁ':'fa','ふぃ':'fi','ふぇ':'fe','ふぉ':'fo',
+      'あ':'a','い':'i','う':'u','え':'e','お':'o',
+      'か':'ka','き':'ki','く':'ku','け':'ke','こ':'ko',
+      'さ':'sa','し':'shi','す':'su','せ':'se','そ':'so',
+      'た':'ta','ち':'chi','つ':'tsu','て':'te','と':'to',
+      'な':'na','に':'ni','ぬ':'nu','ね':'ne','の':'no',
+      'は':'ha','ひ':'hi','ふ':'fu','へ':'he','ほ':'ho',
+      'ま':'ma','み':'mi','む':'mu','め':'me','も':'mo',
+      'や':'ya','ゆ':'yu','よ':'yo',
+      'ら':'ra','り':'ri','る':'ru','れ':'re','ろ':'ro',
+      'わ':'wa','を':'wo','ん':'n',
+      'が':'ga','ぎ':'gi','ぐ':'gu','げ':'ge','ご':'go',
+      'ざ':'za','じ':'ji','ず':'zu','ぜ':'ze','ぞ':'zo',
+      'だ':'da','ぢ':'ji','づ':'zu','で':'de','ど':'do',
+      'ば':'ba','び':'bi','ぶ':'bu','べ':'be','ぼ':'bo',
+      'ぱ':'pa','ぴ':'pi','ぷ':'pu','ぺ':'pe','ぽ':'po',
+      'ぁ':'a','ぃ':'i','ぅ':'u','ぇ':'e','ぉ':'o','ゃ':'ya','ゅ':'yu','ょ':'yo'
+    };
+
+    function katakanaToHiragana(str = '') {
+      return str.replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+    }
+
+    function kanaToRomaji(input = '') {
+      const clean = katakanaToHiragana(String(input).replace(/[\.\-]/g, ''));
+      let out = '';
+      for (let i = 0; i < clean.length; i++) {
+        const ch = clean[i];
+        const two = clean.slice(i, i + 2);
+        if (ch === 'っ') {
+          const next = KANA_MAP[clean.slice(i + 1, i + 3)] || KANA_MAP[clean[i + 1]] || '';
+          if (next) out += next[0];
+          continue;
+        }
+        if (ch === 'ー' && out.length > 0) {
+          const lastVowel = out[out.length - 1];
+          if ('aeiou'.includes(lastVowel)) out += lastVowel;
+          continue;
+        }
+        if (KANA_MAP[two]) {
+          out += KANA_MAP[two];
+          i++;
+        } else if (KANA_MAP[ch]) {
+          out += KANA_MAP[ch];
+        } else {
+          out += ch;
+        }
+      }
+      return out;
+    }
+
+    function speakJapanese(text) {
+      try {
+        if (!window.speechSynthesis || !text) return;
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(text);
+        utt.lang = 'ja-JP';
+        utt.rate = 0.9;
+        window.speechSynthesis.speak(utt);
+      } catch {}
+    }
+
+    // Sound effects for Duck Hunt using Web Audio API
+    const sfx = {
+      ctx: null,
+      muted: false,
+      play(type) {
+        if (this.muted) return;
+        try {
+          if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const ctx = this.ctx;
+          if (ctx.state === 'suspended') ctx.resume();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          const now = ctx.currentTime;
+          if (type === 'hit') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(520, now);
+            osc.frequency.exponentialRampToValueAtTime(980, now + 0.12);
+            gain.gain.setValueAtTime(0.2, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+            osc.start(now); osc.stop(now + 0.19);
+          } else if (type === 'miss') {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(220, now);
+            osc.frequency.exponentialRampToValueAtTime(110, now + 0.22);
+            gain.gain.setValueAtTime(0.18, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.24);
+            osc.start(now); osc.stop(now + 0.25);
+          } else {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(660, now);
+            gain.gain.setValueAtTime(0.1, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+            osc.start(now); osc.stop(now + 0.09);
+          }
+        } catch {}
+      }
+    };
+
+    function FuriganaText({ text }) {
+      const lines = String(text || '').split('\n');
+      return (
+        <div className="space-y-2 leading-relaxed">
+          {lines.map((line, li) => {
+            const parts = line.split(/(\{[^|}]+\|[^}]+\})/g);
+            return (
+              <p key={li} className="text-sm sm:text-base text-zinc-700">
+                {parts.map((p, pi) => {
+                  const m = p.match(/^\{([^|]+)\|([^}]+)\}$/);
+                  if (m) {
+                    return (
+                      <ruby key={pi} className="jp-font mx-0.5 font-semibold text-zinc-900">
+                        {m[1]}
+                        <rt className="text-[10px] font-medium text-amber-600">{m[2]}</rt>
+                      </ruby>
+                    );
+                  }
+                  return <span key={pi}>{p}</span>;
+                })}
+              </p>
+            );
+          })}
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 3. INLINE SVG ICONS (Zero external dependency risk)
+    // =========================================================================
+    function Icon({ name, className = 'w-5 h-5' }) {
+      const paths = {
+        home: <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z" />,
+        explore: <><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.35-4.35" /></>,
+        play: <polygon points="6,4 20,12 6,20" />,
+        courses: <><rect x="3" y="4" width="18" height="14" rx="3" /><polygon points="10,8.5 15.5,11 10,13.5" /></>,
+        practice: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="13" y2="17" /></>,
+        profile: <><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>,
+        cards: <><rect x="3" y="5" width="14" height="14" rx="2.5" /><path d="M7 3h11a2.5 2.5 0 0 1 2.5 2.5V16" /></>,
+        game: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4" /><line x1="12" y1="2" x2="12" y2="5" /><line x1="12" y1="19" x2="12" y2="22" /><line x1="2" y1="12" x2="5" y2="12" /><line x1="19" y1="12" x2="22" y2="12" /></>,
+        studio: <><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></>,
+        bell: <><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></>,
+        settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>,
+        bookmark: <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />,
+        check: <polyline points="20 6 9 17 4 12" />,
+        lock: <><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
+        volume: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></>,
+        plus: <><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></>,
+        trash: <><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /></>,
+        upload: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></>,
+        cloud: <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />,
+        back: <polyline points="15 18 9 12 15 6" />,
+        chevronRight: <polyline points="9 18 15 12 9 6" />,
+        star: <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />,
+        award: <><circle cx="12" cy="8" r="6" /><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" /></>,
+        phone: <><rect x="7" y="2" width="10" height="20" rx="2" /><line x1="12" y1="18" x2="12.01" y2="18" /></>,
+        monitor: <><rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" /></>,
+      };
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          {paths[name] || null}
+        </svg>
+      );
+    }
+
+    // =========================================================================
+    // 4. INITIAL SEED DATA (N5 - N1 Courses, Kanji w/ Jukugo, JLPT Bank)
+    // =========================================================================
+    const INITIAL_COURSES = [
+      {
+        id: 'course-n5',
+        level: 'N5',
+        title: 'JLPT N5 Foundations: Kana, Daily Verbs & Grammar',
+        mentor: 'Aoi Takahashi',
+        mentorRole: 'N5 Lead Sensei',
+        duration: '12 hours',
+        rating: 4.9,
+        students: 1420,
+        badgeColor: 'bg-emerald-100 text-emerald-800',
+        coverBg: 'from-amber-100 to-yellow-200',
+        emoji: '🌸',
+        description: 'Master Hiragana, Katakana, basic self-introductions, 〜ます verbs, particles は・が・を・に, and essential survival Japanese from OpenJLPT.',
+        lessons: [
+          {
+            id: 'n5-l1',
+            title: '01 - Basic Greetings & Self-Introduction',
+            duration: '25 mins',
+            completed: true,
+            text: '{私|わたし}は ロバート です。{日本語|にほんご}を {勉強|べんきょう}しています。\n\nKey Pattern: [Noun A] は [Noun B] です (A is B).\nPractice reading aloud and check the attached reference PDF or video!',
+            media: [
+              { id: 'm1', type: 'video', sourceType: 'link', title: 'Japanese Pronunciation Guide', url: 'https://www.youtube.com/watch?v=6p9Il_j0zjc' }
+            ]
+          },
+          {
+            id: 'n5-l2',
+            title: '02 - Core Particles: は, を, に, で',
+            duration: '40 mins',
+            completed: false,
+            text: '{毎日|まいにち} {図書館|としょかん}で {本|ほん}を {読|よ}みます。\n\n• は (wa): Topic marker\n• を (o): Direct object marker\n• で (de): Location of action\n• に (ni): Direction / specific time',
+            media: []
+          },
+          {
+            id: 'n5-l3',
+            title: '03 - Polite Requests: 〜てもいい & 〜てください',
+            duration: '35 mins',
+            completed: false,
+            text: 'ここで {写真|しゃしん}を {撮|と}ってもいいですか。\nMay I take a photo here?\n\nUse Te-form + もいい (permission) or ください (polite request).',
+            media: []
+          }
+        ]
+      },
+      {
+        id: 'course-n4',
+        level: 'N4',
+        title: 'JLPT N4 Elementary: Te-Form, Potential & Expressions',
+        mentor: 'Kenji Sato',
+        mentorRole: 'Grammar Specialist',
+        duration: '18 hours',
+        rating: 4.8,
+        students: 890,
+        badgeColor: 'bg-sky-100 text-sky-800',
+        coverBg: 'from-sky-100 to-indigo-100',
+        emoji: '⛩️',
+        description: 'Build conversational fluency with plain forms, potential verbs (〜られる), giving/receiving (あげる・もらう・くれる), and daily stories.',
+        lessons: [
+          {
+            id: 'n4-l1',
+            title: '01 - Potential Form & Abilities',
+            duration: '35 mins',
+            completed: true,
+            text: '{漢字|かんじ}が {読|よ}めるようになりました。\nI became able to read Kanji!\n\nGroup 1 (u -> eru): 読む → 読める\nGroup 2 (ru -> rareru): 食べる → 食べられる',
+            media: []
+          },
+          {
+            id: 'n4-l2',
+            title: '02 - Expressing Intention: 〜つもり & 〜予定',
+            duration: '45 mins',
+            completed: false,
+            text: '{来年|らいねん} {日本|にほん}へ {行|い}くつもりです。\nI intend to go to Japan next year.',
+            media: []
+          }
+        ]
+      },
+      {
+        id: 'course-n3',
+        level: 'N3',
+        title: 'JLPT N3 Bridge: Intermediate Reading & Nuance',
+        mentor: 'Haruka Mori',
+        mentorRole: 'Reading Coach',
+        duration: '24 hours',
+        rating: 4.8,
+        students: 615,
+        badgeColor: 'bg-amber-100 text-amber-800',
+        coverBg: 'from-orange-100 to-amber-200',
+        emoji: '🍡',
+        description: 'Transition from textbook Japanese to natural articles, passive/causative forms, 〜ようにする, and intermediate Kanji compounds.',
+        lessons: [
+          {
+            id: 'n3-l1',
+            title: '01 - Passive vs Causative-Passive',
+            duration: '50 mins',
+            completed: false,
+            text: '{先生|せんせい}に {宿題|しゅくだい}を させられました。\nI was made to do homework by the teacher.',
+            media: []
+          }
+        ]
+      },
+      {
+        id: 'course-n2',
+        level: 'N2',
+        title: 'JLPT N2 Business & News Japanese',
+        mentor: 'Daichi Watanabe',
+        mentorRole: 'Business Japanese',
+        duration: '30 hours',
+        rating: 4.9,
+        students: 412,
+        badgeColor: 'bg-purple-100 text-purple-800',
+        coverBg: 'from-purple-100 to-pink-100',
+        emoji: '🚅',
+        description: 'Master formal keigo, newspaper vocabulary, logical connectors (〜にもかかわらず, 〜に伴って), and fast reading comprehension.',
+        lessons: [
+          {
+            id: 'n2-l1',
+            title: '01 - Formal Connectors: 〜に基づいて & 〜にわたって',
+            duration: '55 mins',
+            completed: false,
+            text: '{調査|ちょうさ}の {結果|けっか}に {基|もと}づいて {報告|ほうこく}します。\nWe will report based on the survey results.',
+            media: []
+          }
+        ]
+      },
+      {
+        id: 'course-n1',
+        level: 'N1',
+        title: 'JLPT N1 Mastery: Literary & Abstract Discourse',
+        mentor: 'Prof. Yuki Tanaka',
+        mentorRole: 'JLPT N1 Examiner',
+        duration: '36 hours',
+        rating: 5.0,
+        students: 245,
+        badgeColor: 'bg-rose-100 text-rose-800',
+        coverBg: 'from-rose-100 to-amber-100',
+        emoji: '🏯',
+        description: 'Conquer classical nuances, academic essays, subtle formal expressions (〜ざるを得ない, 〜極まりない), and 2,000+ Joyo Kanji.',
+        lessons: [
+          {
+            id: 'n1-l1',
+            title: '01 - Classical Negatives: 〜ざるを得ない & 〜ぬ',
+            duration: '60 mins',
+            completed: false,
+            text: '{状況|じょうきょう}からして、{計画|けいかく}を {中止|ちゅうし}せざるを{得|え}ない。\nJudging from the situation, we have no choice but to cancel the plan.',
+            media: []
+          }
+        ]
+      }
+    ];
+
+    const INITIAL_KANJI = [
+      {
+        kanji: '日', level: 'N5', strokes: 4, meanings: ['day', 'sun', 'Japan'],
+        kun_readings: ['ひ', 'か'], on_readings: ['ニチ', 'ジツ'],
+        jukugo: [
+          { word: '日本', reading: 'にほん', meaning: 'Japan' },
+          { word: '毎日', reading: 'まいにち', meaning: 'every day' },
+          { word: '休日', reading: 'きゅうじつ', meaning: 'holiday, day off' }
+        ]
+      },
+      {
+        kanji: '水', level: 'N5', strokes: 4, meanings: ['water'],
+        kun_readings: ['みず'], on_readings: ['スイ'],
+        jukugo: [
+          { word: '水曜日', reading: 'すいようび', meaning: 'Wednesday' },
+          { word: '水泳', reading: 'すいえい', meaning: 'swimming' },
+          { word: '冷水', reading: 'れいすい', meaning: 'cold water' }
+        ]
+      },
+      {
+        kanji: '火', level: 'N5', strokes: 4, meanings: ['fire'],
+        kun_readings: ['ひ'], on_readings: ['カ'],
+        jukugo: [
+          { word: '火曜日', reading: 'かようび', meaning: 'Tuesday' },
+          { word: '火事', reading: 'かじ', meaning: 'fire (conflagration)' },
+          { word: '花火', reading: 'はなび', meaning: 'fireworks' }
+        ]
+      },
+      {
+        kanji: '山', level: 'N5', strokes: 3, meanings: ['mountain'],
+        kun_readings: ['やま'], on_readings: ['サン'],
+        jukugo: [
+          { word: '富士山', reading: 'ふじさん', meaning: 'Mt. Fuji' },
+          { word: '火山', reading: 'かざん', meaning: 'volcano' },
+          { word: '登山', reading: 'とざん', meaning: 'mountain climbing' }
+        ]
+      },
+      {
+        kanji: '学', level: 'N5', strokes: 8, meanings: ['study', 'learning', 'science'],
+        kun_readings: ['まな.ぶ'], on_readings: ['ガク'],
+        jukugo: [
+          { word: '学生', reading: 'がくせい', meaning: 'student' },
+          { word: '大学', reading: 'だいがく', meaning: 'university' },
+          { word: '科学', reading: 'かがく', meaning: 'science' }
+        ]
+      },
+      {
+        kanji: '食', level: 'N5', strokes: 9, meanings: ['eat', 'food'],
+        kun_readings: ['た.べる', 'く.う'], on_readings: ['ショク'],
+        jukugo: [
+          { word: '食事', reading: 'しょくじ', meaning: 'meal' },
+          { word: '食堂', reading: 'しょくどう', meaning: 'cafeteria, dining hall' },
+          { word: '朝食', reading: 'ちょうしょく', meaning: 'breakfast' }
+        ]
+      },
+      {
+        kanji: '電', level: 'N5', strokes: 13, meanings: ['electricity'],
+        kun_readings: [], on_readings: ['デン'],
+        jukugo: [
+          { word: '電車', reading: 'でんしゃ', meaning: 'train' },
+          { word: '電話', reading: 'でんわ', meaning: 'telephone' },
+          { word: '電気', reading: 'でんき', meaning: 'electricity, light' }
+        ]
+      },
+      {
+        kanji: '音', level: 'N4', strokes: 9, meanings: ['sound', 'noise'],
+        kun_readings: ['おと', 'ね'], on_readings: ['オン', 'イン'],
+        jukugo: [
+          { word: '音楽', reading: 'おんがく', meaning: 'music' },
+          { word: '発音', reading: 'はつおん', meaning: 'pronunciation' },
+          { word: '騒音', reading: 'そうおん', meaning: 'noise pollution' }
+        ]
+      },
+      {
+        kanji: '旅', level: 'N4', strokes: 10, meanings: ['trip', 'travel'],
+        kun_readings: ['たび'], on_readings: ['リョ'],
+        jukugo: [
+          { word: '旅行', reading: 'りょこう', meaning: 'travel, trip' },
+          { word: '旅館', reading: 'りょかん', meaning: 'Japanese inn' },
+          { word: '一人旅', reading: 'ひとりたび', meaning: 'solo travel' }
+        ]
+      },
+      {
+        kanji: '心', level: 'N4', strokes: 4, meanings: ['heart', 'mind', 'spirit'],
+        kun_readings: ['こころ'], on_readings: ['シン'],
+        jukugo: [
+          { word: '安心', reading: 'あんしん', meaning: 'relief, peace of mind' },
+          { word: '心配', reading: 'しんぱい', meaning: 'worry' },
+          { word: '中心', reading: 'ちゅうしん', meaning: 'center, core' }
+        ]
+      },
+      {
+        kanji: '夢', level: 'N3', strokes: 13, meanings: ['dream', 'vision'],
+        kun_readings: ['ゆめ'], on_readings: ['ム'],
+        jukugo: [
+          { word: '夢中', reading: 'むちゅう', meaning: 'absorbed in, crazy about' },
+          { word: '悪夢', reading: 'あくむ', meaning: 'nightmare' }
+        ]
+      },
+      {
+        kanji: '決', level: 'N3', strokes: 7, meanings: ['decide', 'determine'],
+        kun_readings: ['き.める', 'き.まる'], on_readings: ['ケツ'],
+        jukugo: [
+          { word: '決定', reading: 'けってい', meaning: 'decision' },
+          { word: '解決', reading: 'かいけつ', meaning: 'solution, resolution' }
+        ]
+      },
+      {
+        kanji: '経', level: 'N2', strokes: 11, meanings: ['sutra', 'manage', 'pass through'],
+        kun_readings: ['へ.る'], on_readings: ['ケイ', 'キョウ'],
+        jukugo: [
+          { word: '経験', reading: 'けいけん', meaning: 'experience' },
+          { word: '経済', reading: 'けいざい', meaning: 'economy' }
+        ]
+      },
+      {
+        kanji: '護', level: 'N2', strokes: 20, meanings: ['safeguard', 'protect'],
+        kun_readings: ['まも.る'], on_readings: ['ゴ'],
+        jukugo: [
+          { word: '保護', reading: 'ほご', meaning: 'protection' },
+          { word: '弁護士', reading: 'べんごし', meaning: 'lawyer' }
+        ]
+      },
+      {
+        kanji: '挑', level: 'N1', strokes: 9, meanings: ['challenge', 'contend for'],
+        kun_readings: ['いど.む'], on_readings: ['チョウ'],
+        jukugo: [
+          { word: '挑戦', reading: 'ちょうせん', meaning: 'challenge' },
+          { word: '挑発', reading: 'ちょうはつ', meaning: 'provocation' }
+        ]
+      },
+      {
+        kanji: '響', level: 'N1', strokes: 20, meanings: ['echo', 'resound', 'vibration'],
+        kun_readings: ['ひび.く'], on_readings: ['キョウ'],
+        jukugo: [
+          { word: '影響', reading: 'えいきょう', meaning: 'influence, effect' },
+          { word: '交響曲', reading: 'こうきょうきょく', meaning: 'symphony' }
+        ]
+      }
+    ];
+
+    const INITIAL_QUESTIONS = [
+      { id: 'q1', level: 'N5', category: 'Grammar', question: 'きのう ともだち（　） えいがを みました。', options: ['と', 'を', 'に', 'へ'], answer: 0, explanation: '「と」 marks the companion with whom you do an action ("with a friend").' },
+      { id: 'q2', level: 'N5', category: 'Kanji', question: '「毎日」の読み方はどれですか。', options: ['まいにち', 'まいひ', 'めいにち', 'まいつき'], answer: 0, explanation: '毎日 is read まいにち (mainichi), meaning "every day".' },
+      { id: 'q3', level: 'N5', category: 'Vocabulary', question: 'あしたは とても（　）から、コートを きてください。', options: ['さむい', 'あつい', 'おもい', 'ひろい'], answer: 0, explanation: 'さむい (samui) means cold (weather), matching "please wear a coat".' },
+      { id: 'q4', level: 'N4', category: 'Grammar', question: '雨が 降り（　）ですから、傘を 持って行きましょう。', options: ['そう', 'よう', 'らしい', 'みたい'], answer: 0, explanation: 'Verb stem + そう (looks like / about to rain) expresses visual appearance.' },
+      { id: 'q5', level: 'N4', category: 'Kanji', question: '夏休みに 京都へ「旅行」します。', options: ['りょこう', 'りょうこう', 'たびこう', 'りょぎょう'], answer: 0, explanation: '旅行 is read りょこう (ryokou), meaning travel/trip.' },
+      { id: 'q6', level: 'N3', category: 'Grammar', question: '健康のために、毎日 運動する（　）しています。', options: ['ように', 'ことに', 'ために', 'そうに'], answer: 0, explanation: 'Verb dictionary form + ようにしている means "making an effort / habit to do...".' },
+      { id: 'q7', level: 'N3', category: 'Kanji', question: 'みんなで 話し合って、「決定」しました。', options: ['けってい', 'けつじょう', 'きめてい', 'けっさん'], answer: 0, explanation: '決定 (kettei) means decision/determination.' },
+      { id: 'q8', level: 'N2', category: 'Grammar', question: '天候が悪い（　）、試合は予定通り行われた。', options: ['にもかかわらず', 'にわたって', 'にもとづいて', 'につれて'], answer: 0, explanation: '〜にもかかわらず means "despite / in spite of".' },
+      { id: 'q9', level: 'N2', category: 'Vocabulary', question: '日本での生活にも、だいぶ（　）きました。', options: ['なれて', 'わかれて', 'おくれて', 'はなれて'], answer: 0, explanation: '慣れる (なれる) means to get used to / become accustomed to.' },
+      { id: 'q10', level: 'N1', category: 'Grammar', question: 'ここまで来たら、最後までやり抜く（　）だ。', options: ['のみ', 'ばかり', 'どころ', 'つつ'], answer: 0, explanation: '〜のみだ expresses "there is nothing left to do but..." (determination).' },
+      { id: 'q11', level: 'N1', category: 'Kanji', question: '新しい記録に「挑戦」する。', options: ['ちょうせん', 'とうせん', 'ちょうはつ', 'ちょうたつ'], answer: 0, explanation: '挑戦 (chousen) means challenge.' }
+    ];
+
+    const MENTORS = [
+      { name: 'Aoi Takahashi', role: 'N5–N4', avatar: '👩🏻‍🏫' },
+      { name: 'Kenji Sato', role: 'Kanji', avatar: '👨🏻‍🎓' },
+      { name: 'Haruka Mori', role: 'N3–N2', avatar: '👩🏻‍💻' },
+      { name: 'Daichi W.', role: 'Keigo', avatar: '👨🏻‍💼' },
+      { name: 'Yuki Tanaka', role: 'N1', avatar: '🧑🏻‍🏫' },
+    ];
+
+    // =========================================================================
+    // 5. MEDIA DISPLAY COMPONENT (Resolves Local IndexedDB + External Links)
+    // =========================================================================
+    function MediaRenderer({ item }) {
+      const [resolvedUrl, setResolvedUrl] = useState(item.url || '');
+
+      useEffect(() => {
+        let active = true;
+        let objectUrl = null;
+        if (item.sourceType === 'local' && item.localId) {
+          mediaDB.getFileUrl(item.localId).then(res => {
+            if (active && res) {
+              objectUrl = res.url;
+              setResolvedUrl(res.url);
+            }
+          });
+        } else {
+          setResolvedUrl(item.url || '');
+        }
+        return () => {
+          active = false;
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+      }, [item]);
+
+      const getYoutubeEmbed = (url) => {
+        const m = String(url || '').match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]+)/);
+        return m ? `https://www.youtube.com/embed/${m[1]}` : null;
+      };
+
+      if (item.type === 'video') {
+        const yt = getYoutubeEmbed(resolvedUrl);
+        return (
+          <div className="rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-200">
+            <div className="px-3 py-2 bg-zinc-900 text-white text-xs font-semibold flex justify-between items-center">
+              <span>🎬 {item.title || 'Lesson Video'}</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-brand-yellow text-zinc-900">{item.sourceType === 'local' ? 'Local File' : 'External Link'}</span>
+            </div>
+            {yt ? (
+              <iframe className="w-full aspect-video" src={yt} allowFullScreen title={item.title} />
+            ) : resolvedUrl ? (
+              <video className="w-full aspect-video bg-black" controls src={resolvedUrl} />
+            ) : (
+              <div className="p-6 text-center text-zinc-400 text-xs">Loading local video...</div>
+            )}
+          </div>
+        );
+      }
+
+      if (item.type === 'image') {
+        return (
+          <div className="rounded-2xl overflow-hidden bg-white border border-zinc-200 p-2">
+            <div className="text-xs font-semibold text-zinc-700 mb-2 px-1">🖼️ {item.title || 'Visual Aid'}</div>
+            {resolvedUrl && <img src={resolvedUrl} alt={item.title} className="w-full max-h-72 object-contain rounded-xl bg-zinc-50" />}
+          </div>
+        );
+      }
+
+      return (
+        <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-brand-yellow flex items-center justify-center font-bold text-sm shrink-0">📄</div>
+            <div className="min-w-0">
+              <div className="font-semibold text-sm text-zinc-900 truncate">{item.title || 'Study Document'}</div>
+              <div className="text-xs text-zinc-500">{item.sourceType === 'local' ? 'Uploaded Local Document' : 'External Resource Link'}</div>
+            </div>
+          </div>
+          {resolvedUrl && (
+            <a href={resolvedUrl} target="_blank" rel="noreferrer" download={item.sourceType === 'local' ? (item.title || 'document') : undefined}
+              className="px-3 py-1.5 rounded-full bg-brand-yellow hover:bg-brand-yellowDark text-zinc-900 text-xs font-bold shrink-0">
+              Open
+            </a>
+          )}
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 6. KANJI FLASHCARDS COMPONENT (Kun/On/Romaji + Jukugo + KanjiAPI.dev)
+    // =========================================================================
+    function KanjiFlashcards({ kanjiList, onAddKanji, onLogStudy }) {
+      const [level, setLevel] = useState('All');
+      const [index, setIndex] = useState(0);
+      const [flipped, setFlipped] = useState(false);
+      const [mastered, setMastered] = useState(() => safeStorage.get('k_mastered_kanji', []));
+      const [searchChar, setSearchChar] = useState('');
+      const [apiLoading, setApiLoading] = useState(false);
+      const [apiStatus, setApiStatus] = useState('');
+
+      const filtered = useMemo(() => {
+        if (level === 'All') return kanjiList;
+        return kanjiList.filter(k => k.level === level);
+      }, [kanjiList, level]);
+
+      const current = filtered[index % Math.max(1, filtered.length)] || kanjiList[0];
+
+      useEffect(() => { setIndex(0); setFlipped(false); }, [level]);
+
+      const toggleMastered = (char) => {
+        const next = mastered.includes(char) ? mastered.filter(c => c !== char) : [...mastered, char];
+        setMastered(next);
+        safeStorage.set('k_mastered_kanji', next);
+        onLogStudy(2);
+      };
+
+      const lookupKanjiAPI = async (e) => {
+        e.preventDefault();
+        const char = searchChar.trim().slice(0, 1);
+        if (!char) return;
+        setApiLoading(true);
+        setApiStatus(`Fetching 「${char}」 from KanjiAPI.dev...`);
+        try {
+          const [kRes, wRes] = await Promise.all([
+            fetch(`https://kanjiapi.dev/v1/kanji/${encodeURIComponent(char)}`),
+            fetch(`https://kanjiapi.dev/v1/words/${encodeURIComponent(char)}`)
+          ]);
+          if (!kRes.ok) throw new Error('Kanji not found in KanjiAPI.dev');
+          const kData = await kRes.json();
+          const wData = wRes.ok ? await wRes.json() : [];
+
+          const jukugo = wData
+            .filter(w => w.variants?.[0]?.written?.length >= 2)
+            .slice(0, 5)
+            .map(w => ({
+              word: w.variants[0].written,
+              reading: w.variants[0].pronounced,
+              meaning: w.meanings?.[0]?.glosses?.slice(0, 2).join(', ') || 'compound word'
+            }));
+
+          const jlptMap = { 5: 'N5', 4: 'N4', 3: 'N3', 2: 'N2', 1: 'N1' };
+          const newEntry = {
+            kanji: kData.kanji,
+            level: jlptMap[kData.jlpt] || 'N1',
+            strokes: kData.stroke_count || '?',
+            meanings: kData.meanings || ['—'],
+            kun_readings: kData.kun_readings || [],
+            on_readings: kData.on_readings || [],
+            jukugo
+          };
+          onAddKanji(newEntry);
+          setLevel('All');
+          setIndex(0);
+          setFlipped(false);
+          setApiStatus(`Added 「${kData.kanji}」 with ${jukugo.length} jukugo compounds!`);
+          setSearchChar('');
+        } catch (err) {
+          setApiStatus(`Error: ${err.message}`);
+        } finally {
+          setApiLoading(false);
+        }
+      };
+
+      return (
+        <div className="space-y-5">
+          {/* Header & KanjiAPI Search */}
+          <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-card border border-zinc-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-zinc-900">Kanji Flashcards & Jukugo</h2>
+              <p className="text-xs text-zinc-500">Tap card to flip • Kun'yomi, On'yomi, Romaji & Jukugo powered by KanjiAPI.dev</p>
+            </div>
+            <form onSubmit={lookupKanjiAPI} className="flex gap-2">
+              <input
+                value={searchChar}
+                onChange={e => setSearchChar(e.target.value)}
+                placeholder="Lookup 1 Kanji (e.g. 猫, 桜)"
+                className="px-3.5 py-2 rounded-full bg-zinc-100 text-sm outline-none focus:ring-2 focus:ring-brand-yellow w-48"
+              />
+              <button disabled={apiLoading} className="px-4 py-2 rounded-full bg-brand-yellow hover:bg-brand-yellowDark text-zinc-900 font-bold text-xs shadow-sm disabled:opacity-50">
+                {apiLoading ? 'Fetching...' : '+ KanjiAPI'}
+              </button>
+            </form>
+          </div>
+          {apiStatus && <div className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-4 py-2 rounded-2xl">{apiStatus}</div>}
+
+          {/* Level Pills */}
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+              {['All', 'N5', 'N4', 'N3', 'N2', 'N1'].map(lv => (
+                <button key={lv} onClick={() => setLevel(lv)}
+                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition ${level === lv ? 'bg-brand-yellow text-zinc-900 shadow-sm' : 'bg-white text-zinc-600 border border-zinc-200'}`}>
+                  {lv}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs font-semibold text-zinc-500">
+              Card {(index % Math.max(1, filtered.length)) + 1} of {filtered.length} • Mastered: {mastered.length}
+            </span>
+          </div>
+
+          {/* 3D Flip Card */}
+          {current && (
+            <div className="perspective-1000 max-w-xl mx-auto">
+              <div onClick={() => setFlipped(!flipped)}
+                className={`relative w-full min-h-[390px] transition-transform duration-500 transform-style-3d cursor-pointer ${flipped ? 'rotate-y-180' : ''}`}>
+
+                {/* FRONT */}
+                <div className="absolute inset-0 backface-hidden bg-white rounded-[2rem] shadow-card border border-zinc-100 p-6 flex flex-col justify-between">
+                  <div className="flex items-center justify-between">
+                    <span className="px-3 py-1 rounded-full bg-brand-yellow/30 text-zinc-900 text-xs font-extrabold">{current.level}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-zinc-400 font-semibold">{current.strokes} strokes</span>
+                      <button type="button" onClick={(e) => { e.stopPropagation(); speakJapanese(current.kun_readings?.[0]?.replace('.', '') || current.on_readings?.[0] || current.kanji); }}
+                        className="w-9 h-9 rounded-full bg-zinc-100 hover:bg-brand-yellow flex items-center justify-center">
+                        <Icon name="volume" className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="text-center my-auto py-4">
+                    <div className="jp-font text-8xl sm:text-9xl font-extrabold text-zinc-900 select-none">{current.kanji}</div>
+                    <p className="mt-4 text-xs font-semibold text-zinc-400 uppercase tracking-wider">Tap card to reveal definition, Kun/On & Jukugo</p>
+                  </div>
+                  <div className="flex justify-center">
+                    {mastered.includes(current.kanji) && (
+                      <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">✓ Mastered</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* BACK */}
+                <div className="absolute inset-0 backface-hidden rotate-y-180 bg-white rounded-[2rem] shadow-card border-2 border-brand-yellow p-5 sm:p-6 flex flex-col justify-between overflow-y-auto">
+                  <div>
+                    <div className="flex items-start justify-between border-b border-zinc-100 pb-3">
+                      <div className="flex items-center gap-3">
+                        <span className="jp-font text-4xl font-extrabold bg-brand-yellow/25 w-14 h-14 rounded-2xl flex items-center justify-center">{current.kanji}</span>
+                        <div>
+                          <div className="text-base sm:text-lg font-extrabold text-zinc-900 capitalize">{current.meanings?.join(', ')}</div>
+                          <div className="text-xs text-zinc-500">{current.level} • {current.strokes} strokes</div>
+                        </div>
+                      </div>
+                      <button type="button" onClick={(e) => { e.stopPropagation(); speakJapanese(current.kun_readings?.[0]?.replace('.', '') || current.on_readings?.[0] || current.kanji); }}
+                        className="w-9 h-9 rounded-full bg-brand-yellow flex items-center justify-center shrink-0">
+                        <Icon name="volume" className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Kunyomi & Onyomi + Romaji */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 my-3">
+                      <div className="bg-zinc-50 rounded-2xl p-3">
+                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 mb-1">Kun'yomi (Japanese Reading)</div>
+                        {current.kun_readings?.length ? (
+                          <div className="space-y-1">
+                            {current.kun_readings.slice(0, 3).map((r, i) => (
+                              <div key={i} className="text-sm font-bold text-zinc-900 jp-font">
+                                {r} <span className="font-sans text-xs font-semibold text-amber-600">({kanaToRomaji(r)})</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : <div className="text-xs text-zinc-400">None</div>}
+                      </div>
+                      <div className="bg-zinc-50 rounded-2xl p-3">
+                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 mb-1">On'yomi (Sino-Japanese)</div>
+                        {current.on_readings?.length ? (
+                          <div className="space-y-1">
+                            {current.on_readings.slice(0, 3).map((r, i) => (
+                              <div key={i} className="text-sm font-bold text-zinc-900 jp-font">
+                                {r} <span className="font-sans text-xs font-semibold text-amber-600">({kanaToRomaji(r)})</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : <div className="text-xs text-zinc-400">None</div>}
+                      </div>
+                    </div>
+
+                    {/* Jukugo Compounds */}
+                    <div>
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 mb-1.5">Jukugo / Kanji Combinations</div>
+                      <div className="space-y-1.5">
+                        {(current.jukugo || []).length ? current.jukugo.map((j, idx) => (
+                          <div key={idx} onClick={(e) => { e.stopPropagation(); speakJapanese(j.reading); }}
+                            className="flex items-center justify-between bg-amber-50/70 hover:bg-amber-100/70 px-3 py-2 rounded-xl text-xs transition">
+                            <div>
+                              <span className="jp-font font-extrabold text-sm text-zinc-900 mr-2">{j.word}</span>
+                              <span className="jp-font text-zinc-600">{j.reading}</span>
+                              <span className="text-amber-700 font-semibold ml-1">[{kanaToRomaji(j.reading)}]</span>
+                            </div>
+                            <span className="text-zinc-700 font-medium text-right ml-2">{j.meaning}</span>
+                          </div>
+                        )) : <div className="text-xs text-zinc-400">No compounds recorded yet.</div>}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Navigation Buttons */}
+              <div className="flex items-center justify-between gap-3 mt-4">
+                <button onClick={() => { setIndex((index - 1 + filtered.length) % filtered.length); setFlipped(false); }}
+                  className="px-5 py-2.5 rounded-full bg-white border border-zinc-200 font-bold text-xs hover:bg-zinc-50">
+                  ← Previous
+                </button>
+                <button onClick={() => toggleMastered(current.kanji)}
+                  className={`px-5 py-2.5 rounded-full font-bold text-xs transition ${mastered.includes(current.kanji) ? 'bg-emerald-500 text-white' : 'bg-zinc-900 text-white'}`}>
+                  {mastered.includes(current.kanji) ? '✓ Mastered' : 'Mark Mastered'}
+                </button>
+                <button onClick={() => { setIndex((index + 1) % filtered.length); setFlipped(false); onLogStudy(1); }}
+                  className="px-5 py-2.5 rounded-full bg-brand-yellow hover:bg-brand-yellowDark text-zinc-900 font-bold text-xs shadow-sm">
+                  Next →
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 7. MINIGAME: KANJI DUCK HUNT (Shoot the Right Kanji Duck!)
+    // =========================================================================
+    function KanjiDuckHunt({ kanjiList, onLogStudy }) {
+      const [level, setLevel] = useState('All');
+      const [mode, setMode] = useState('meaning'); // 'meaning' | 'reading'
+      const [playing, setPlaying] = useState(false);
+      const [gameOver, setGameOver] = useState(false);
+      const [score, setScore] = useState(0);
+      const [combo, setCombo] = useState(1);
+      const [lives, setLives] = useState(3);
+      const [timeLeft, setTimeLeft] = useState(60);
+      const [highScore, setHighScore] = useState(() => safeStorage.get('k_duck_highscore', 0));
+      const [target, setTarget] = useState(null);
+      const [ducks, setDucks] = useState([]);
+      const [feedback, setFeedback] = useState('');
+      const [muted, setMuted] = useState(false);
+      const animRef = useRef(null);
+
+      const pool = useMemo(() => {
+        const list = level === 'All' ? kanjiList : kanjiList.filter(k => k.level === level);
+        return list.length >= 4 ? list : kanjiList;
+      }, [kanjiList, level]);
+
+      const spawnRound = useCallback(() => {
+        const shuffled = [...pool].sort(() => Math.random() - 0.5);
+        const chosen = shuffled.slice(0, Math.min(4, shuffled.length));
+        const correct = chosen[Math.floor(Math.random() * chosen.length)];
+        setTarget(correct);
+
+        const lanes = [18, 38, 58, 76];
+        setDucks(chosen.map((item, idx) => {
+          const dir = idx % 2 === 0 ? 1 : -1;
+          return {
+            id: item.kanji + '_' + Math.random(),
+            item,
+            x: dir === 1 ? -10 - idx * 14 : 105 + idx * 14,
+            y: lanes[idx % lanes.length],
+            speed: (0.24 + Math.random() * 0.22) * dir,
+            hit: false
+          };
+        }));
+      }, [pool]);
+
+      const startGame = () => {
+        setScore(0); setCombo(1); setLives(3); setTimeLeft(60);
+        setGameOver(false); setPlaying(true); setFeedback('Aim & shoot the matching Kanji duck!');
+        spawnRound();
+      };
+
+      // Animation Loop
+      useEffect(() => {
+        if (!playing || gameOver) return;
+        let last = performance.now();
+        const tick = (now) => {
+          const dt = Math.min(40, now - last) / 16.67;
+          last = now;
+          setDucks(prev => prev.map(d => {
+            let nx = d.x + d.speed * dt;
+            if (d.speed > 0 && nx > 108) nx = -14;
+            if (d.speed < 0 && nx < -14) nx = 108;
+            return { ...d, x: nx };
+          }));
+          animRef.current = requestAnimationFrame(tick);
+        };
+        animRef.current = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(animRef.current);
+      }, [playing, gameOver]);
+
+      // Countdown Timer
+      useEffect(() => {
+        if (!playing || gameOver) return;
+        const t = setInterval(() => {
+          setTimeLeft(prev => {
+            if (prev <= 1) {
+              setPlaying(false);
+              setGameOver(true);
+              onLogStudy(5);
+              return 0;
+            }
+            return prev - 1;
+          });
+        }, 1000);
+        return () => clearInterval(t);
+      }, [playing, gameOver, onLogStudy]);
+
+      useEffect(() => {
+        if (score > highScore) {
+          setHighScore(score);
+          safeStorage.set('k_duck_highscore', score);
+        }
+      }, [score, highScore]);
+
+      const shootDuck = (duck) => {
+        if (!playing || gameOver || !target) return;
+        if (duck.item.kanji === target.kanji) {
+          sfx.play('hit');
+          const pts = 100 * combo;
+          setScore(s => s + pts);
+          setCombo(c => Math.min(5, c + 1));
+          setFeedback(`🎯 Direct Hit! 「${duck.item.kanji}」 = ${duck.item.meanings[0]} (+${pts})`);
+          speakJapanese(duck.item.kun_readings?.[0]?.replace('.', '') || duck.item.on_readings?.[0] || duck.item.kanji);
+          spawnRound();
+        } else {
+          sfx.play('miss');
+          setCombo(1);
+          setLives(l => {
+            const nl = l - 1;
+            if (nl <= 0) {
+              setPlaying(false);
+              setGameOver(true);
+              onLogStudy(3);
+            }
+            return nl;
+          });
+          setFeedback(`❌ Oops! 「${duck.item.kanji}」 means "${duck.item.meanings[0]}"`);
+        }
+      };
+
+      const targetPrompt = useMemo(() => {
+        if (!target) return '';
+        if (mode === 'meaning') {
+          return `Meaning: "${target.meanings.slice(0, 2).join(' / ')}"`;
+        }
+        const kun = target.kun_readings?.[0];
+        const on = target.on_readings?.[0];
+        const parts = [];
+        if (kun) parts.push(`Kun: ${kun} (${kanaToRomaji(kun)})`);
+        if (on) parts.push(`On: ${on} (${kanaToRomaji(on)})`);
+        return parts.join('  •  ') || target.meanings[0];
+      }, [target, mode]);
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-card border border-zinc-100 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-zinc-900">🦆 Kanji Duck Hunt</h2>
+              <p className="text-xs text-zinc-500">Shoot the swimming duck holding the right Kanji to build your combo!</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={level} onChange={e => setLevel(e.target.value)} disabled={playing}
+                className="px-3 py-1.5 rounded-full bg-zinc-100 text-xs font-bold outline-none">
+                {['All', 'N5', 'N4', 'N3', 'N2', 'N1'].map(lv => <option key={lv} value={lv}>Level: {lv}</option>)}
+              </select>
+              <select value={mode} onChange={e => setMode(e.target.value)} disabled={playing}
+                className="px-3 py-1.5 rounded-full bg-zinc-100 text-xs font-bold outline-none">
+                <option value="meaning">Ask Meaning</option>
+                <option value="reading">Ask Kun/On + Romaji</option>
+              </select>
+              <button onClick={() => { sfx.muted = !muted; setMuted(!muted); }}
+                className="px-3 py-1.5 rounded-full bg-zinc-100 text-xs font-bold">
+                {muted ? '🔇 Muted' : '🔊 SFX On'}
+              </button>
+            </div>
+          </div>
+
+          {/* Arena */}
+          <div className="relative rounded-[2rem] overflow-hidden shadow-card border-4 border-brand-yellow bg-gradient-to-b from-sky-200 via-sky-100 to-cyan-500 min-h-[430px] select-none cursor-crosshair">
+            {/* Clouds */}
+            <div className="absolute top-6 left-10 text-4xl opacity-70 pointer-events-none">☁️</div>
+            <div className="absolute top-10 right-16 text-5xl opacity-60 pointer-events-none">☁️</div>
+
+            {/* HUD Top Bar */}
+            <div className="relative z-20 m-3 sm:m-4 bg-white/95 backdrop-blur rounded-2xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="px-3 py-1 rounded-xl bg-brand-yellow font-extrabold text-xs text-zinc-900">Score: {score}</div>
+                <div className="px-2.5 py-1 rounded-xl bg-amber-100 font-bold text-xs text-amber-800">x{combo} Combo</div>
+                <div className="text-sm">{'❤️'.repeat(Math.max(0, lives))}{'🖤'.repeat(Math.max(0, 3 - lives))}</div>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-extrabold">
+                <span className="text-zinc-500">Best: {highScore}</span>
+                <span className={`px-3 py-1 rounded-xl ${timeLeft <= 10 ? 'bg-rose-100 text-rose-700' : 'bg-zinc-100 text-zinc-800'}`}>⏱ {timeLeft}s</span>
+              </div>
+            </div>
+
+            {/* Target Prompt Banner */}
+            {playing && target && (
+              <div className="relative z-20 mx-auto max-w-md px-4">
+                <div className="bg-zinc-900 text-white rounded-2xl px-4 py-2.5 text-center shadow-lg border-2 border-brand-yellow">
+                  <div className="text-[10px] uppercase tracking-widest text-brand-yellow font-bold">TARGET TO SHOOT ({target.level})</div>
+                  <div className="text-sm sm:text-base font-extrabold mt-0.5">{targetPrompt}</div>
+                </div>
+              </div>
+            )}
+
+            {/* Swimming Ducks */}
+            {playing && !gameOver && (
+              <div className="relative w-full h-[270px] mt-2">
+                {ducks.map(d => (
+                  <button key={d.id} onClick={() => shootDuck(d)}
+                    style={{ left: `${d.x}%`, top: `${d.y}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 group focus:outline-none duck-bob">
+                    <div className="flex flex-col items-center">
+                      {/* Target Sign on Duck */}
+                      <div className="bg-white group-hover:bg-brand-yellow border-2 border-zinc-900 rounded-2xl w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center shadow-md transition-transform group-hover:scale-110">
+                        <span className="jp-font text-3xl sm:text-4xl font-extrabold text-zinc-900">{d.item.kanji}</span>
+                      </div>
+                      <div className={`text-3xl sm:text-4xl -mt-2 drop-shadow ${d.speed < 0 ? '' : '-scale-x-100'}`}>🦆</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Water Ripples */}
+            <div className="absolute bottom-0 left-0 right-0 h-16 bg-cyan-600/40 pointer-events-none flex items-end overflow-hidden">
+              <div className="w-[200%] text-cyan-200/50 text-2xl tracking-widest wave-anim whitespace-nowrap">
+                〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️〰️
+              </div>
+            </div>
+
+            {/* Start / Game Over Overlay */}
+            {(!playing || gameOver) && (
+              <div className="absolute inset-0 z-30 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+                <div className="bg-white rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl">
+                  <div className="text-5xl mb-2">{gameOver ? '🏆' : '🦆'}</div>
+                  <h3 className="text-xl font-extrabold text-zinc-900">{gameOver ? 'Round Complete!' : 'Kanji Duck Hunt'}</h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    {gameOver ? `Final Score: ${score} pts • High Score: ${highScore}` : 'Test your Kanji reflexes! Pick the right duck before time runs out.'}
+                  </p>
+                  <button onClick={startGame}
+                    className="mt-5 w-full py-3 rounded-full bg-brand-yellow hover:bg-brand-yellowDark text-zinc-900 font-extrabold text-sm shadow-glow">
+                    {gameOver ? 'Play Again' : 'Start Hunting 🎯'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {feedback && (
+            <div className="bg-white rounded-2xl px-4 py-3 text-xs sm:text-sm font-bold text-zinc-800 shadow-sm border border-zinc-100">
+              {feedback}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 8. JLPT PRACTICE & EXAM SYSTEM (N5 - N1 + OpenJLPT Generator + JSON Import)
+    // =========================================================================
+    function JLPTPractice({ questions, setQuestions, kanjiList, openJlptCache, onLogStudy }) {
+      const [level, setLevel] = useState('All');
+      const [activeExam, setActiveExam] = useState(null);
+      const [qIdx, setQIdx] = useState(0);
+      const [selected, setSelected] = useState(null);
+      const [answers, setAnswers] = useState([]);
+      const [finished, setFinished] = useState(false);
+      const [statusMsg, setStatusMsg] = useState('');
+
+      const filteredPool = useMemo(() => {
+        return level === 'All' ? questions : questions.filter(q => q.level === level);
+      }, [questions, level]);
+
+      const startPractice = () => {
+        const set = [...filteredPool].sort(() => Math.random() - 0.5).slice(0, 10);
+        setActiveExam(set);
+        setQIdx(0); setSelected(null); setAnswers([]); setFinished(false);
+      };
+
+      const submitOption = (optIdx) => {
+        if (selected !== null) return;
+        setSelected(optIdx);
+        const curr = activeExam[qIdx];
+        setAnswers(prev => [...prev, { q: curr, chosen: optIdx, isCorrect: optIdx === curr.answer }]);
+      };
+
+      const nextQuestion = () => {
+        if (qIdx + 1 >= activeExam.length) {
+          setFinished(true);
+          onLogStudy(10);
+        } else {
+          setQIdx(qIdx + 1);
+          setSelected(null);
+        }
+      };
+
+      // Generate extra JLPT questions from OpenJLPT vocab/kanji
+      const generateFromOpenJLPT = async () => {
+        const lv = level === 'All' ? 'n5' : level.toLowerCase();
+        setStatusMsg(`Loading OpenJLPT ${lv.toUpperCase()} dataset...`);
+        try {
+          let vocab = openJlptCache[lv];
+          if (!vocab) {
+            const res = await fetch(`https://cdn.jsdelivr.net/gh/evanclan/OpenJLPT@main/data/json/vocab/${lv}.json`);
+            if (!res.ok) throw new Error('Could not reach OpenJLPT CDN');
+            vocab = await res.json();
+          }
+          const valid = vocab.filter(v => v.word && v.reading && v.meanings?.length).sort(() => Math.random() - 0.5).slice(0, 40);
+          const generated = [];
+          for (let i = 0; i < Math.min(8, valid.length); i++) {
+            const target = valid[i];
+            const distractors = valid.filter(v => v.word !== target.word).sort(() => Math.random() - 0.5).slice(0, 3);
+            const opts = [target.meanings[0], ...distractors.map(d => d.meanings[0])].sort(() => Math.random() - 0.5);
+            generated.push({
+              id: 'oj_' + Date.now() + '_' + i,
+              level: lv.toUpperCase(),
+              category: 'OpenJLPT Vocab',
+              question: `「${target.word}」(${target.reading} / ${kanaToRomaji(target.reading)}) の意味は何ですか。`,
+              options: opts,
+              answer: opts.indexOf(target.meanings[0]),
+              explanation: `${target.word} (${target.reading}) means "${target.meanings.join(', ')}".`
+            });
+          }
+          setQuestions(prev => [...generated, ...prev]);
+          setStatusMsg(`Generated ${generated.length} fresh ${lv.toUpperCase()} questions from OpenJLPT!`);
+        } catch (err) {
+          setStatusMsg(`OpenJLPT fetch note: ${err.message}. Using built-in bank.`);
+        }
+      };
+
+      const handleImportJSON = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(reader.result);
+            const arr = Array.isArray(parsed) ? parsed : (parsed.questions || []);
+            const normalized = arr.map((item, idx) => ({
+              id: item.id || 'imp_' + Date.now() + '_' + idx,
+              level: item.level || 'N5',
+              category: item.category || 'Imported JLPT',
+              question: item.question || item.prompt || 'Question',
+              options: item.options || item.choices || ['A', 'B', 'C', 'D'],
+              answer: typeof item.answer === 'number' ? item.answer : (typeof item.correctIndex === 'number' ? item.correctIndex : 0),
+              explanation: item.explanation || ''
+            }));
+            setQuestions(prev => [...normalized, ...prev]);
+            setStatusMsg(`Imported ${normalized.length} JLPT questions from ${file.name}!`);
+          } catch {
+            setStatusMsg('Invalid JSON format. Expecting an array of { level, question, options, answer }.');
+          }
+        };
+        reader.readAsText(file);
+      };
+
+      if (activeExam) {
+        if (finished) {
+          const correctCount = answers.filter(a => a.isCorrect).length;
+          return (
+            <div className="bg-white rounded-3xl p-6 shadow-card border border-zinc-100 max-w-2xl mx-auto space-y-5">
+              <div className="text-center">
+                <div className="text-5xl mb-2">{correctCount >= activeExam.length * 0.7 ? '🎉' : '📘'}</div>
+                <h3 className="text-2xl font-extrabold">JLPT Practice Result</h3>
+                <p className="text-sm text-zinc-500 mt-1">You scored <span className="font-extrabold text-zinc-900">{correctCount} / {activeExam.length}</span></p>
+              </div>
+              <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+                {answers.map((a, i) => (
+                  <div key={i} className={`p-3.5 rounded-2xl border text-xs ${a.isCorrect ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}`}>
+                    <div className="font-bold text-zinc-900 jp-font">{i + 1}. {a.q.question}</div>
+                    <div className="mt-1">Your answer: <b>{a.q.options[a.chosen]}</b> • Correct: <b>{a.q.options[a.q.answer]}</b></div>
+                    {a.q.explanation && <div className="mt-1 text-zinc-600">{a.q.explanation}</div>}
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => setActiveExam(null)} className="w-full py-3 rounded-full bg-brand-yellow font-extrabold text-sm">
+                Back to Practice Hub
+              </button>
+            </div>
+          );
+        }
+
+        const q = activeExam[qIdx];
+        return (
+          <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-card border border-zinc-100 max-w-2xl mx-auto space-y-5">
+            <div className="flex items-center justify-between">
+              <span className="px-3 py-1 rounded-full bg-brand-yellow text-xs font-extrabold">{q.level} • {q.category}</span>
+              <span className="text-xs font-bold text-zinc-500">Question {qIdx + 1} / {activeExam.length}</span>
+            </div>
+            <div className="w-full bg-zinc-100 h-2 rounded-full overflow-hidden">
+              <div className="bg-brand-yellow h-full transition-all" style={{ width: `${((qIdx + 1) / activeExam.length) * 100}%` }} />
+            </div>
+            <div className="jp-font text-lg sm:text-xl font-bold text-zinc-900 py-2">{q.question}</div>
+            <div className="space-y-2.5">
+              {q.options.map((opt, idx) => {
+                let cls = 'bg-zinc-50 border-zinc-200 hover:border-brand-yellow';
+                if (selected !== null) {
+                  if (idx === q.answer) cls = 'bg-emerald-100 border-emerald-500 text-emerald-900';
+                  else if (idx === selected) cls = 'bg-rose-100 border-rose-500 text-rose-900';
+                }
+                return (
+                  <button key={idx} onClick={() => submitOption(idx)}
+                    className={`w-full text-left px-4 py-3.5 rounded-2xl border-2 font-semibold text-sm transition jp-font ${cls}`}>
+                    <span className="inline-block w-6 font-extrabold">{idx + 1}.</span> {opt}
+                  </button>
+                );
+              })}
+            </div>
+            {selected !== null && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs text-zinc-700">
+                <b>Explanation:</b> {q.explanation || 'Review the highlighted option above.'}
+              </div>
+            )}
+            <div className="flex justify-between pt-2">
+              <button onClick={() => setActiveExam(null)} className="px-4 py-2 rounded-full text-xs font-bold text-zinc-500">Quit</button>
+              {selected !== null && (
+                <button onClick={nextQuestion} className="px-6 py-2.5 rounded-full bg-brand-yellow font-extrabold text-xs">
+                  {qIdx + 1 >= activeExam.length ? 'Finish & Grade' : 'Next Question →'}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white rounded-3xl p-5 shadow-card border border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold">JLPT Exam & Practice Simulator (N5–N1)</h2>
+              <p className="text-xs text-zinc-500">Practice grammar, kanji & vocabulary or import any JSON question bank.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={generateFromOpenJLPT} className="px-4 py-2 rounded-full bg-zinc-900 text-white text-xs font-bold hover:bg-zinc-800">
+                ⚡ Generate from OpenJLPT
+              </button>
+              <label className="px-4 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-bold cursor-pointer">
+                📥 Import JSON Bank
+                <input type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
+              </label>
+            </div>
+          </div>
+
+          {statusMsg && <div className="text-xs font-bold bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-2xl">{statusMsg}</div>}
+
+          <div className="flex gap-2 overflow-x-auto no-scrollbar">
+            {['All', 'N5', 'N4', 'N3', 'N2', 'N1'].map(lv => (
+              <button key={lv} onClick={() => setLevel(lv)}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold ${level === lv ? 'bg-brand-yellow text-zinc-900' : 'bg-white border border-zinc-200 text-zinc-600'}`}>
+                {lv}
+              </button>
+            ))}
+          </div>
+
+          <div className="bg-gradient-to-br from-brand-yellow to-amber-300 rounded-3xl p-6 shadow-card flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-800/80">Ready to Test</div>
+              <h3 className="text-2xl font-extrabold text-zinc-900 mt-1">{level === 'All' ? 'Mixed N5–N1 Mock Test' : `JLPT ${level} Practice Test`}</h3>
+              <p className="text-xs font-semibold text-zinc-800 mt-1">{filteredPool.length} questions available in this bank</p>
+            </div>
+            <button onClick={startPractice} disabled={!filteredPool.length}
+              className="px-7 py-3 rounded-full bg-zinc-900 text-white font-extrabold text-sm shadow-lg hover:scale-105 transition disabled:opacity-50">
+              Start Practice →
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 9. CREATOR / ADMIN CMS DASHBOARD (Edit Text, Local Uploads & Links)
+    // =========================================================================
+    function CMSDashboard({ courses, setCourses, onOpenCourse, onSyncOpenJLPT, syncStatus }) {
+      const [selectedCourseId, setSelectedCourseId] = useState(courses[0]?.id || '');
+      const selectedCourse = courses.find(c => c.id === selectedCourseId) || courses[0];
+      const [selectedLessonId, setSelectedLessonId] = useState(selectedCourse?.lessons?.[0]?.id || '');
+      const selectedLesson = selectedCourse?.lessons?.find(l => l.id === selectedLessonId) || selectedCourse?.lessons?.[0];
+
+      const [mediaForm, setMediaForm] = useState({ type: 'video', sourceType: 'link', title: '', url: '' });
+      const [uploading, setUploading] = useState(false);
+
+      useEffect(() => {
+        if (selectedCourse && !selectedCourse.lessons.some(l => l.id === selectedLessonId)) {
+          setSelectedLessonId(selectedCourse.lessons[0]?.id || '');
+        }
+      }, [selectedCourseId, courses]);
+
+      const updateCourseField = (field, val) => {
+        setCourses(prev => prev.map(c => c.id === selectedCourse.id ? { ...c, [field]: val } : c));
+      };
+
+      const updateLessonField = (field, val) => {
+        setCourses(prev => prev.map(c => c.id !== selectedCourse.id ? c : {
+          ...c,
+          lessons: c.lessons.map(l => l.id === selectedLesson.id ? { ...l, [field]: val } : l)
+        }));
+      };
+
+      const addNewCourse = () => {
+        const id = 'course-' + Date.now();
+        const nc = {
+          id, level: 'N5', title: 'New Custom Japanese Course', mentor: 'Sensei', mentorRole: 'Instructor',
+          duration: '6 hours', rating: 5.0, students: 1, badgeColor: 'bg-yellow-100 text-yellow-800',
+          coverBg: 'from-yellow-100 to-amber-200', emoji: '🍙',
+          description: 'Custom JLPT curriculum built in Studio.',
+          lessons: [{ id: 'les-' + Date.now(), title: '01 - First Lesson', duration: '20 mins', completed: false, text: '{日本語|にほんご}のレッスンです。', media: [] }]
+        };
+        setCourses(prev => [...prev, nc]);
+        setSelectedCourseId(id);
+        setSelectedLessonId(nc.lessons[0].id);
+      };
+
+      const addNewLesson = () => {
+        if (!selectedCourse) return;
+        const lid = 'les-' + Date.now();
+        const nl = {
+          id: lid,
+          title: `0${selectedCourse.lessons.length + 1} - New Lesson`,
+          duration: '30 mins',
+          completed: false,
+          text: 'Write lesson notes here. Use {漢字|かんじ} for automatic furigana!',
+          media: []
+        };
+        setCourses(prev => prev.map(c => c.id === selectedCourse.id ? { ...c, lessons: [...c.lessons, nl] } : c));
+        setSelectedLessonId(lid);
+      };
+
+      const deleteLesson = (lid) => {
+        setCourses(prev => prev.map(c => c.id === selectedCourse.id ? { ...c, lessons: c.lessons.filter(l => l.id !== lid) } : c));
+      };
+
+      const attachLinkMedia = (e) => {
+        e.preventDefault();
+        if (!selectedLesson || !mediaForm.url.trim()) return;
+        const item = { id: 'm_' + Date.now(), type: mediaForm.type, sourceType: 'link', title: mediaForm.title || 'Attached Resource', url: mediaForm.url.trim() };
+        updateLessonField('media', [...(selectedLesson.media || []), item]);
+        setMediaForm({ ...mediaForm, title: '', url: '' });
+      };
+
+      const attachLocalFile = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file || !selectedLesson) return;
+        setUploading(true);
+        const localId = await mediaDB.saveFile(file);
+        let type = 'document';
+        if (file.type.startsWith('video/')) type = 'video';
+        else if (file.type.startsWith('image/')) type = 'image';
+
+        const item = { id: 'm_' + Date.now(), type, sourceType: 'local', title: file.name, localId };
+        updateLessonField('media', [...(selectedLesson.media || []), item]);
+        setUploading(false);
+        e.target.value = '';
+      };
+
+      const removeMedia = (mid) => {
+        updateLessonField('media', (selectedLesson.media || []).filter(m => m.id !== mid));
+      };
+
+      return (
+        <div className="space-y-5">
+          {/* Studio Header */}
+          <div className="bg-zinc-900 text-white rounded-3xl p-5 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="text-[11px] font-extrabold uppercase tracking-widest text-brand-yellow">Creator & Admin Studio</div>
+              <h2 className="text-xl font-extrabold mt-0.5">LMS Material & Media Dashboard</h2>
+              <p className="text-xs text-zinc-400">Edit N5–N1 text, furigana, local uploads (video/image/PDF) & external links. Auto-saved locally.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => onSyncOpenJLPT('n5')} className="px-4 py-2 rounded-full bg-brand-yellow text-zinc-900 font-extrabold text-xs">
+                ☁️ Sync OpenJLPT N5–N1
+              </button>
+              <button onClick={addNewCourse} className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs">
+                + New Course
+              </button>
+            </div>
+          </div>
+
+          {syncStatus && <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold px-4 py-2.5 rounded-2xl">{syncStatus}</div>}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left: Course & Lesson Tree */}
+            <div className="lg:col-span-4 space-y-4">
+              <div className="bg-white rounded-3xl p-4 shadow-card border border-zinc-100">
+                <label className="text-xs font-extrabold text-zinc-500 uppercase">Select Course</label>
+                <select value={selectedCourse?.id || ''} onChange={e => setSelectedCourseId(e.target.value)}
+                  className="mt-1.5 w-full px-3.5 py-2.5 rounded-2xl bg-zinc-100 font-bold text-sm outline-none">
+                  {courses.map(c => <option key={c.id} value={c.id}>[{c.level}] {c.title}</option>)}
+                </select>
+
+                {selectedCourse && (
+                  <div className="mt-4 space-y-2.5 pt-3 border-t border-zinc-100">
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="text-[10px] font-bold text-zinc-400">Level</label>
+                        <select value={selectedCourse.level} onChange={e => updateCourseField('level', e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-zinc-50 border text-xs font-bold">
+                          {['N5', 'N4', 'N3', 'N2', 'N1'].map(lv => <option key={lv} value={lv}>{lv}</option>)}
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <label className="text-[10px] font-bold text-zinc-400">Duration</label>
+                        <input value={selectedCourse.duration} onChange={e => updateCourseField('duration', e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-xl bg-zinc-50 border text-xs font-semibold" />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-zinc-400">Course Title</label>
+                      <input value={selectedCourse.title} onChange={e => updateCourseField('title', e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-zinc-50 border text-xs font-bold" />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-zinc-400">Description</label>
+                      <textarea rows="2" value={selectedCourse.description} onChange={e => updateCourseField('description', e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-zinc-50 border text-xs" />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Lesson List */}
+              {selectedCourse && (
+                <div className="bg-white rounded-3xl p-4 shadow-card border border-zinc-100 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold uppercase text-zinc-500">Lessons ({selectedCourse.lessons.length})</span>
+                    <button onClick={addNewLesson} className="px-3 py-1 rounded-full bg-brand-yellow text-zinc-900 text-xs font-bold">+ Add Lesson</button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedCourse.lessons.map(l => (
+                      <div key={l.id} onClick={() => setSelectedLessonId(l.id)}
+                        className={`p-3 rounded-2xl cursor-pointer flex items-center justify-between gap-2 transition ${selectedLesson?.id === l.id ? 'bg-brand-yellow/25 border-2 border-brand-yellow' : 'bg-zinc-50 hover:bg-zinc-100'}`}>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-zinc-900 truncate">{l.title}</div>
+                          <div className="text-[10px] text-zinc-500">{l.duration} • {(l.media || []).length} media</div>
+                        </div>
+                        <button onClick={(e) => { e.stopPropagation(); deleteLesson(l.id); }} className="text-zinc-400 hover:text-rose-500 p-1">
+                          <Icon name="trash" className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <button onClick={() => onOpenCourse(selectedCourse.id)} className="w-full py-2.5 rounded-full bg-zinc-900 text-white text-xs font-bold mt-2">
+                    Preview Course as Student →
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Right: Lesson Material & Media Editor */}
+            <div className="lg:col-span-8">
+              {selectedLesson ? (
+                <div className="bg-white rounded-3xl p-5 shadow-card border border-zinc-100 space-y-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="text-xs font-bold text-zinc-500">Lesson Title</label>
+                      <input value={selectedLesson.title} onChange={e => updateLessonField('title', e.target.value)}
+                        className="mt-1 w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 border border-zinc-200 font-bold text-sm" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-zinc-500">Duration</label>
+                      <input value={selectedLesson.duration} onChange={e => updateLessonField('duration', e.target.value)}
+                        className="mt-1 w-full px-3.5 py-2.5 rounded-2xl bg-zinc-50 border border-zinc-200 font-semibold text-sm" />
+                    </div>
+                  </div>
+
+                  {/* Text & Furigana Editor + Live Preview */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-xs font-bold text-zinc-500">Lesson Text (supports {'{漢字|かんじ}'} furigana)</label>
+                      <textarea rows="6" value={selectedLesson.text} onChange={e => updateLessonField('text', e.target.value)}
+                        className="mt-1 w-full p-3.5 rounded-2xl bg-zinc-50 border border-zinc-200 text-sm jp-font outline-none focus:ring-2 focus:ring-brand-yellow" />
+                    </div>
+                    <div className="bg-amber-50/50 border border-amber-200/70 rounded-2xl p-3.5">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 mb-2">Live Furigana Preview</div>
+                      <FuriganaText text={selectedLesson.text} />
+                    </div>
+                  </div>
+
+                  {/* Media Manager: Local Upload + External Links */}
+                  <div className="border-t border-zinc-100 pt-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-extrabold text-sm text-zinc-900">Lesson Media (Videos, Images & Documents)</h4>
+                        <p className="text-[11px] text-zinc-500">Upload local files directly or attach external URLs (YouTube, MP4, Image, PDF)</p>
+                      </div>
+                      <label className="px-4 py-2 rounded-full bg-brand-yellow hover:bg-brand-yellowDark text-zinc-900 font-extrabold text-xs cursor-pointer flex items-center gap-1.5 shadow-sm">
+                        <Icon name="upload" className="w-3.5 h-3.5" />
+                        {uploading ? 'Saving...' : 'Upload Local File'}
+                        <input type="file" accept="video/*,image/*,.pdf,.doc,.docx,.txt,.md" onChange={attachLocalFile} className="hidden" />
+                      </label>
+                    </div>
+
+                    <form onSubmit={attachLinkMedia} className="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-zinc-50 p-3 rounded-2xl border border-zinc-200">
+                      <select value={mediaForm.type} onChange={e => setMediaForm({ ...mediaForm, type: e.target.value })}
+                        className="sm:col-span-3 px-3 py-2 rounded-xl bg-white border text-xs font-bold">
+                        <option value="video">🎬 Video URL</option>
+                        <option value="image">🖼️ Image URL</option>
+                        <option value="document">📄 Document/PDF URL</option>
+                      </select>
+                      <input value={mediaForm.title} onChange={e => setMediaForm({ ...mediaForm, title: e.target.value })}
+                        placeholder="Title (optional)" className="sm:col-span-3 px-3 py-2 rounded-xl bg-white border text-xs" />
+                      <input value={mediaForm.url} onChange={e => setMediaForm({ ...mediaForm, url: e.target.value })}
+                        placeholder="Paste YouTube, Image, or PDF link..." className="sm:col-span-4 px-3 py-2 rounded-xl bg-white border text-xs" />
+                      <button type="submit" className="sm:col-span-2 py-2 rounded-xl bg-zinc-900 text-white text-xs font-bold">+ Add Link</button>
+                    </form>
+
+                    {/* Attached Media List */}
+                    <div className="space-y-3">
+                      {(selectedLesson.media || []).map(m => (
+                        <div key={m.id} className="relative group">
+                          <MediaRenderer item={m} />
+                          <button onClick={() => removeMedia(m.id)}
+                            className="mt-1.5 text-xs font-bold text-rose-600 hover:underline">
+                            Remove "{m.title}"
+                          </button>
+                        </div>
+                      ))}
+                      {!(selectedLesson.media || []).length && (
+                        <div className="text-center py-6 text-xs text-zinc-400 bg-zinc-50 rounded-2xl border border-dashed border-zinc-200">
+                          No media attached to this lesson yet. Upload a file or paste a link above!
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-white rounded-3xl p-10 text-center text-zinc-400 text-sm">Select or add a lesson to edit its content.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // 10. MAIN APPLICATION SHELL (Responsive PC/Tablet + Signature Mobile UI)
+    // =========================================================================
+    function App() {
+      const [tab, setTab] = useState('home'); // home | explore | mycourses | flashcards | game | practices | profile | studio
+      const [mobilePreview, setMobilePreview] = useState(false);
+
+      const [courses, setCourses] = useState(() => safeStorage.get('k_courses', INITIAL_COURSES));
+      const [kanjiList, setKanjiList] = useState(() => safeStorage.get('k_kanji', INITIAL_KANJI));
+      const [questions, setQuestions] = useState(() => safeStorage.get('k_questions', INITIAL_QUESTIONS));
+      const [bookmarks, setBookmarks] = useState(() => safeStorage.get('k_bookmarks', ['course-n5']));
+      const [activity, setActivity] = useState(() => safeStorage.get('k_activity', [4.5, 6, 3.2, 7, 5, 1.5, 2]));
+      const [openCourseId, setOpenCourseId] = useState(null);
+      const [courseTab, setCourseTab] = useState('lessons');
+      const [activeLessonId, setActiveLessonId] = useState(null);
+      const [myFilter, setMyFilter] = useState('Ongoing');
+      const [exploreLevel, setExploreLevel] = useState('All');
+      const [searchQuery, setSearchQuery] = useState('');
+      const [openJlptCache, setOpenJlptCache] = useState({});
+      const [syncStatus, setSyncStatus] = useState('');
+
+      useEffect(() => { safeStorage.set('k_courses', courses); }, [courses]);
+      useEffect(() => { safeStorage.set('k_kanji', kanjiList); }, [kanjiList]);
+      useEffect(() => { safeStorage.set('k_questions', questions); }, [questions]);
+      useEffect(() => { safeStorage.set('k_bookmarks', bookmarks); }, [bookmarks]);
+      useEffect(() => { safeStorage.set('k_activity', activity); }, [activity]);
+
+      const logStudyMinutes = useCallback((mins) => {
+        const dayIdx = new Date().getDay(); // 0=Sun..6=Sat
+        setActivity(prev => prev.map((v, i) => i === dayIdx ? Math.min(8, +(v + mins / 60).toFixed(2)) : v));
+      }, []);
+
+      const toggleBookmark = (cid) => {
+        setBookmarks(prev => prev.includes(cid) ? prev.filter(id => id !== cid) : [...prev, cid]);
+      };
+
+      const toggleLessonComplete = (cid, lid) => {
+        setCourses(prev => prev.map(c => c.id !== cid ? c : {
+          ...c,
+          lessons: c.lessons.map(l => l.id === lid ? { ...l, completed: !l.completed } : l)
+        }));
+        logStudyMinutes(15);
+      };
+
+      const openCourseDetail = (cid, preferredLessonId = null) => {
+        setOpenCourseId(cid);
+        const course = courses.find(c => c.id === cid);
+        setActiveLessonId(preferredLessonId || course?.lessons?.[0]?.id || null);
+        setCourseTab('lessons');
+      };
+
+      // Live Sync with OpenJLPT CDN (evanclan/OpenJLPT)
+      const syncOpenJLPT = async (targetLv = 'n5') => {
+        setSyncStatus(`Syncing ${targetLv.toUpperCase()} Kanji, Vocab & Grammar from OpenJLPT GitHub CDN...`);
+        try {
+          const [vRes, kRes, gRes] = await Promise.all([
+            fetch(`https://cdn.jsdelivr.net/gh/evanclan/OpenJLPT@main/data/json/vocab/${targetLv}.json`),
+            fetch(`https://cdn.jsdelivr.net/gh/evanclan/OpenJLPT@main/data/json/kanji/${targetLv}.json`),
+            fetch(`https://cdn.jsdelivr.net/gh/evanclan/OpenJLPT@main/data/json/grammar/${targetLv}.json`)
+          ]);
+          const vocab = vRes.ok ? await vRes.json() : [];
+          const kanji = kRes.ok ? await kRes.json() : [];
+          const grammar = gRes.ok ? await gRes.json() : [];
+
+          setOpenJlptCache(prev => ({ ...prev, [targetLv]: vocab }));
+
+          if (kanji.length) {
+            const mapped = kanji.slice(0, 25).map(k => ({
+              kanji: k.character || k.kanji,
+              level: k.level || targetLv.toUpperCase(),
+              strokes: k.strokes || '?',
+              meanings: k.meanings || ['—'],
+              kun_readings: k.kunyomi || [],
+              on_readings: k.onyomi || [],
+              jukugo: (k.words || []).slice(0, 3).map(w => ({ word: w, reading: w, meaning: 'OpenJLPT linked word' }))
+            }));
+            setKanjiList(prev => {
+              const existing = new Set(prev.map(x => x.kanji));
+              return [...prev, ...mapped.filter(m => !existing.has(m.kanji))];
+            });
+          }
+
+          if (grammar.length) {
+            const courseId = `course-${targetLv}`;
+            const grammarLessons = grammar.slice(0, 4).map((g, idx) => ({
+              id: `oj_g_${targetLv}_${idx}`,
+              title: `OpenJLPT Grammar: ${g.pattern}`,
+              duration: '20 mins',
+              completed: false,
+              text: `${g.pattern} (${g.romaji || kanaToRomaji(g.pattern)})\nMeaning: ${g.meaning}\nFormation: ${g.formation || '—'}\n\nExample: ${g.examples?.[0]?.japanese || ''}\n${g.examples?.[0]?.english || ''}`,
+              media: []
+            }));
+            setCourses(prev => prev.map(c => c.id === courseId ? {
+              ...c,
+              lessons: [...c.lessons, ...grammarLessons.filter(gl => !c.lessons.some(el => el.title === gl.title))]
+            } : c));
+          }
+
+          setSyncStatus(`Synced ${targetLv.toUpperCase()}: ${vocab.length} vocab cached, +${Math.min(25, kanji.length)} Kanji & OpenJLPT grammar lessons added!`);
+        } catch (err) {
+          setSyncStatus(`Sync note: ${err.message}. Built-in materials remain active.`);
+        }
+      };
+
+      const getProgress = (course) => {
+        if (!course.lessons.length) return 0;
+        const done = course.lessons.filter(l => l.completed).length;
+        return Math.round((done / course.lessons.length) * 100);
+      };
+
+      const completedCoursesCount = courses.filter(c => getProgress(c) === 100).length;
+      const ongoingCoursesCount = courses.length - completedCoursesCount;
+
+      const selectedCourse = courses.find(c => c.id === openCourseId);
+      const activeLesson = selectedCourse?.lessons?.find(l => l.id === activeLessonId) || selectedCourse?.lessons?.[0];
+
+      // -----------------------------------------------------------------------
+      // COURSE DETAILS VIEW (Matches Screenshot 1 & 2)
+      // -----------------------------------------------------------------------
+      const renderCourseDetails = () => (
+        <div className="space-y-5 pb-24 md:pb-6">
+          <div className="flex items-center justify-between">
+            <button onClick={() => setOpenCourseId(null)} className="w-10 h-10 rounded-full bg-white shadow-sm border border-zinc-100 flex items-center justify-center">
+              <Icon name="back" className="w-5 h-5" />
+            </button>
+            <h2 className="font-extrabold text-base">Course Details</h2>
+            <button onClick={() => toggleBookmark(selectedCourse.id)} className="w-10 h-10 rounded-full bg-white shadow-sm border border-zinc-100 flex items-center justify-center">
+              <Icon name="bookmark" className={`w-5 h-5 ${bookmarks.includes(selectedCourse.id) ? 'fill-brand-yellow text-brand-yellow' : ''}`} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Info & Lessons */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="bg-white rounded-3xl p-4 shadow-card border border-zinc-100">
+                <div className={`h-36 rounded-2xl bg-gradient-to-br ${selectedCourse.coverBg} flex items-center justify-center text-6xl relative`}>
+                  {selectedCourse.emoji}
+                  <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-white/90 text-xs font-extrabold">{selectedCourse.level}</span>
+                </div>
+                <div className="mt-4 flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-600">JLPT {selectedCourse.level}</span>
+                  <span className="text-xs font-extrabold text-zinc-700">Progress: {getProgress(selectedCourse)}%</span>
+                </div>
+                <h1 className="text-xl font-extrabold text-zinc-900 mt-1">{selectedCourse.title}</h1>
+                <div className="flex items-center gap-4 text-xs text-zinc-500 mt-2">
+                  <span>👤 {selectedCourse.mentor}</span>
+                  <span>📖 {selectedCourse.lessons.length} Lessons</span>
+                  <span>⏱ {selectedCourse.duration}</span>
+                </div>
+                <p className="text-xs text-zinc-600 mt-3 leading-relaxed">{selectedCourse.description}</p>
+              </div>
+
+              {/* Tabs: Lessons | Practices | Studio */}
+              <div className="flex gap-2">
+                {['lessons', 'practices', 'feedbacks'].map(t => (
+                  <button key={t} onClick={() => setCourseTab(t)}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold capitalize ${courseTab === t ? 'bg-brand-yellow text-zinc-900' : 'bg-white text-zinc-500'}`}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+
+              {courseTab === 'lessons' && (
+                <div className="space-y-2.5">
+                  {selectedCourse.lessons.map((l, idx) => (
+                    <div key={l.id} onClick={() => setActiveLessonId(l.id)}
+                      className={`bg-white rounded-2xl p-3.5 shadow-sm border cursor-pointer flex items-center justify-between transition ${activeLesson?.id === l.id ? 'border-brand-yellow ring-2 ring-brand-yellow/30' : 'border-zinc-100'}`}>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-amber-50 flex items-center justify-center font-extrabold text-xs text-amber-800 shrink-0">
+                          {String(idx + 1).padStart(2, '0')}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-zinc-900 truncate">{l.title}</div>
+                          <div className="text-[11px] text-zinc-400">⏱ {l.duration} • {(l.media || []).length} media</div>
+                        </div>
+                      </div>
+                      <button onClick={(e) => { e.stopPropagation(); toggleLessonComplete(selectedCourse.id, l.id); }}
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${l.completed ? 'bg-brand-yellow text-zinc-900' : 'bg-amber-100 text-amber-700'}`}>
+                        <Icon name={l.completed ? 'check' : 'play'} className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {courseTab === 'practices' && (
+                <div className="bg-white rounded-2xl p-4 shadow-sm space-y-3">
+                  <div className="text-sm font-bold">Ready for {selectedCourse.level} Drills?</div>
+                  <div className="flex flex-wrap gap-2">
+                    <button onClick={() => { setOpenCourseId(null); setTab('flashcards'); }} className="px-4 py-2 rounded-full bg-brand-yellow text-xs font-bold">Kanji Flashcards</button>
+                    <button onClick={() => { setOpenCourseId(null); setTab('game'); }} className="px-4 py-2 rounded-full bg-zinc-900 text-white text-xs font-bold">🦆 Duck Hunt</button>
+                    <button onClick={() => { setOpenCourseId(null); setTab('practices'); }} className="px-4 py-2 rounded-full bg-zinc-100 text-xs font-bold">JLPT Quiz</button>
+                  </div>
+                </div>
+              )}
+
+              {courseTab === 'feedbacks' && (
+                <div className="bg-white rounded-2xl p-4 shadow-sm text-xs text-zinc-600 space-y-2">
+                  <div className="font-bold text-zinc-900">Student Reviews ⭐ {selectedCourse.rating}</div>
+                  <p>"The furigana notes and Kanji Duck Hunt made memorizing N5/N4 kanji way faster!"</p>
+                </div>
+              )}
+            </div>
+
+            {/* Right Active Lesson Player */}
+            <div className="lg:col-span-7">
+              {activeLesson && (
+                <div className="bg-white rounded-3xl p-5 shadow-card border border-zinc-100 space-y-4">
+                  <div className="flex items-start justify-between gap-3 border-b border-zinc-100 pb-3">
+                    <div>
+                      <span className="text-[11px] font-extrabold uppercase text-amber-600">{selectedCourse.level} Lesson Player</span>
+                      <h3 className="text-lg font-extrabold text-zinc-900">{activeLesson.title}</h3>
+                    </div>
+                    <div className="flex gap-2">
+                      <button onClick={() => speakJapanese(activeLesson.text.replace(/\{([^|]+)\|[^}]+\}/g, '$1'))}
+                        className="px-3 py-1.5 rounded-full bg-zinc-100 hover:bg-brand-yellow text-xs font-bold flex items-center gap-1">
+                        <Icon name="volume" className="w-3.5 h-3.5" /> Read Aloud
+                      </button>
+                      <button onClick={() => toggleLessonComplete(selectedCourse.id, activeLesson.id)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold ${activeLesson.completed ? 'bg-emerald-500 text-white' : 'bg-brand-yellow text-zinc-900'}`}>
+                        {activeLesson.completed ? '✓ Completed' : 'Mark Done'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Attached Videos / Images / Docs */}
+                  {(activeLesson.media || []).length > 0 && (
+                    <div className="space-y-3">
+                      {activeLesson.media.map(m => <MediaRenderer key={m.id} item={m} />)}
+                    </div>
+                  )}
+
+                  <div className="bg-amber-50/40 rounded-2xl p-4 border border-amber-100">
+                    <FuriganaText text={activeLesson.text} />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button onClick={() => { setOpenCourseId(null); setTab('studio'); }}
+                      className="text-xs font-bold text-amber-700 hover:underline">
+                      ✏️ Edit this lesson or upload media in CMS Studio →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+
+      // -----------------------------------------------------------------------
+      // HOME TAB (Exact Match to Screenshot Center Phone Screen!)
+      // -----------------------------------------------------------------------
+      const renderHome = () => {
+        const continueList = courses.slice(0, 3);
+        const bestCourses = exploreLevel === 'All' ? courses : courses.filter(c => c.level === exploreLevel);
+
+        return (
+          <div className="space-y-6 pb-24 md:pb-6">
+            {/* Yellow Top Header + Overlapping Continue Course Card */}
+            <div className="-mx-4 sm:mx-0 sm:rounded-[2rem] bg-brand-yellow px-5 pt-5 pb-20 relative">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-lg shadow-sm font-bold">🧑🏻</div>
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-800/80">Konnichiwa,</div>
+                    <div className="text-base font-extrabold text-zinc-900">Hello, Robbert</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setTab('studio')} title="Open CMS Studio"
+                    className="w-9 h-9 rounded-full bg-white/40 hover:bg-white flex items-center justify-center transition">
+                    <Icon name="studio" className="w-4 h-4" />
+                  </button>
+                  <button onClick={() => setTab('profile')}
+                    className="w-9 h-9 rounded-full bg-white/40 hover:bg-white flex items-center justify-center transition">
+                    <Icon name="settings" className="w-4 h-4" />
+                  </button>
+                  <button onClick={() => syncOpenJLPT('n5')} title="Sync OpenJLPT"
+                    className="w-9 h-9 rounded-full bg-white/40 hover:bg-white flex items-center justify-center relative transition">
+                    <Icon name="bell" className="w-4 h-4" />
+                    <span className="w-2 h-2 rounded-full bg-rose-500 absolute top-2 right-2" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between mt-5">
+                <h2 className="text-base font-extrabold text-zinc-900">Continue Course</h2>
+                <button onClick={() => setTab('mycourses')} className="text-xs font-bold text-zinc-800 hover:underline">view all ›</button>
+              </div>
+            </div>
+
+            {/* Overlapping Horizontal Continue Course Cards */}
+            <div className="-mt-16 flex gap-4 overflow-x-auto no-scrollbar pb-2 px-1">
+              {continueList.map(c => {
+                const doneCount = c.lessons.filter(l => l.completed).length;
+                return (
+                  <div key={c.id} onClick={() => openCourseDetail(c.id)}
+                    className="min-w-[290px] sm:min-w-[320px] flex-1 bg-white rounded-3xl p-4 shadow-card border border-zinc-100 flex items-center gap-3.5 cursor-pointer hover:-translate-y-0.5 transition">
+                    <div className={`w-24 h-24 rounded-2xl bg-gradient-to-br ${c.coverBg} flex items-center justify-center text-4xl shrink-0`}>
+                      {c.emoji}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-bold text-zinc-400">JLPT {c.level}</div>
+                      <div className="font-extrabold text-sm text-zinc-900 line-clamp-2 leading-snug">{c.title}</div>
+                      <div className="text-[11px] text-zinc-500 mt-1">by {c.mentor}</div>
+                      <div className="flex items-center justify-between mt-2.5">
+                        <span className="text-[11px] font-bold text-zinc-500">Lesson {doneCount}/{c.lessons.length}</span>
+                        <span className="px-4 py-1 rounded-full bg-brand-yellow text-zinc-900 text-xs font-extrabold">Start</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Practice & Minigames Quick Section */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-extrabold text-zinc-900">Practice & Minigames</h2>
+                <button onClick={() => setTab('practices')} className="text-xs font-bold text-zinc-500">view all ›</button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div onClick={() => setTab('flashcards')} className="bg-white rounded-2xl p-4 shadow-card border border-zinc-100 flex items-center justify-between cursor-pointer hover:border-brand-yellow">
+                  <div>
+                    <div className="font-extrabold text-sm text-zinc-900">🎴 Kanji Flashcards</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">Kun/On + Romaji + Jukugo</div>
+                  </div>
+                  <span className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-amber-800 text-xs font-bold">Study</span>
+                </div>
+                <div onClick={() => setTab('game')} className="bg-white rounded-2xl p-4 shadow-card border border-zinc-100 flex items-center justify-between cursor-pointer hover:border-brand-yellow">
+                  <div>
+                    <div className="font-extrabold text-sm text-zinc-900">🦆 Kanji Duck Hunt</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">Shoot the matching Kanji!</div>
+                  </div>
+                  <span className="px-3.5 py-1.5 rounded-xl bg-brand-yellow text-zinc-900 text-xs font-extrabold">Play</span>
+                </div>
+                <div onClick={() => setTab('practices')} className="bg-white rounded-2xl p-4 shadow-card border border-zinc-100 flex items-center justify-between cursor-pointer hover:border-brand-yellow">
+                  <div>
+                    <div className="font-extrabold text-sm text-zinc-900">📝 JLPT N5–N1 Mock</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">{questions.length} Questions Ready</div>
+                  </div>
+                  <span className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-amber-800 text-xs font-bold">Detail</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Best Courses for You (N5 - N1 Filter Pills) */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-extrabold text-zinc-900">JLPT Levels (N5 – N1)</h2>
+                <button onClick={() => setTab('explore')} className="text-xs font-bold text-zinc-500">view all ›</button>
+              </div>
+              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                {['All', 'N5', 'N4', 'N3', 'N2', 'N1'].map(lv => (
+                  <button key={lv} onClick={() => setExploreLevel(lv)}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${exploreLevel === lv ? 'bg-brand-yellow text-zinc-900 shadow-sm' : 'bg-white text-zinc-500 border border-zinc-200'}`}>
+                    {lv === 'All' ? 'All Levels' : `JLPT ${lv}`}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {bestCourses.map(c => (
+                  <div key={c.id} onClick={() => openCourseDetail(c.id)}
+                    className="bg-white rounded-3xl p-3.5 shadow-card border border-zinc-100 cursor-pointer hover:-translate-y-0.5 transition">
+                    <div className={`h-36 rounded-2xl bg-gradient-to-br ${c.coverBg} flex items-center justify-center text-5xl relative`}>
+                      {c.emoji}
+                      <button onClick={(e) => { e.stopPropagation(); toggleBookmark(c.id); }}
+                        className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-xl bg-white shadow flex items-center justify-center">
+                        <Icon name="bookmark" className={`w-4 h-4 ${bookmarks.includes(c.id) ? 'fill-brand-yellow text-brand-yellow' : 'text-zinc-500'}`} />
+                      </button>
+                    </div>
+                    <div className="mt-3 px-1">
+                      <div className="text-[11px] font-bold text-amber-600">JLPT {c.level}</div>
+                      <div className="font-extrabold text-sm text-zinc-900 line-clamp-1 mt-0.5">{c.title}</div>
+                      <div className="flex items-center justify-between text-[11px] text-zinc-500 mt-1.5">
+                        <span>👤 {c.mentor}</span>
+                        <span>⏱ {c.duration}</span>
+                      </div>
+                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-zinc-100 text-xs">
+                        <span className="font-bold text-amber-500">★ {c.rating} <span className="text-zinc-400 font-normal">({c.students})</span></span>
+                        <span className="font-extrabold text-emerald-600">OpenJLPT Free</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Top Mentors (Matches Screenshot 1) */}
+            <div className="space-y-3">
+              <h2 className="text-base font-extrabold text-zinc-900">Top Sensei & Mentors</h2>
+              <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1">
+                {MENTORS.map((m, idx) => (
+                  <div key={idx} className="flex flex-col items-center min-w-[76px]">
+                    <div className="w-16 h-16 rounded-2xl bg-white shadow-card border border-zinc-100 flex items-center justify-center text-3xl">
+                      {m.avatar}
+                    </div>
+                    <div className="text-[11px] font-bold text-zinc-800 mt-1.5 text-center leading-tight">{m.name}</div>
+                    <div className="text-[10px] text-zinc-400">{m.role}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      };
+
+      // -----------------------------------------------------------------------
+      // MY COURSES TAB (Matches Screenshot 1 & 2 "My Courses")
+      // -----------------------------------------------------------------------
+      const renderMyCourses = () => {
+        const filtered = courses.filter(c => {
+          const p = getProgress(c);
+          if (myFilter === 'Ongoing' && p === 100) return false;
+          if (myFilter === 'Completed' && p < 100) return false;
+          if (searchQuery && !c.title.toLowerCase().includes(searchQuery.toLowerCase()) && !c.level.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+          return true;
+        });
+
+        const spotlight = courses[0];
+        const spotLesson = spotlight?.lessons?.find(l => !l.completed) || spotlight?.lessons?.[0];
+
+        return (
+          <div className="space-y-5 pb-24 md:pb-6">
+            <div className="-mx-4 sm:mx-0 sm:rounded-[2rem] bg-brand-yellow px-5 pt-5 pb-20">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-extrabold text-zinc-900">My Courses</h2>
+                <button onClick={() => setTab('studio')} className="px-3.5 py-1.5 rounded-full border border-zinc-900/20 bg-white/40 hover:bg-white text-xs font-extrabold flex items-center gap-1">
+                  <Icon name="plus" className="w-3.5 h-3.5" /> Add / Edit
+                </button>
+              </div>
+            </div>
+
+            {/* Video Spotlight Card */}
+            {spotlight && (
+              <div onClick={() => openCourseDetail(spotlight.id, spotLesson?.id)}
+                className="-mt-16 bg-white rounded-3xl p-3.5 shadow-card border border-zinc-100 cursor-pointer max-w-2xl">
+                <div className={`h-40 rounded-2xl bg-gradient-to-br ${spotlight.coverBg} flex items-center justify-center relative`}>
+                  <div className="w-14 h-14 rounded-full bg-white/90 shadow-lg flex items-center justify-center">
+                    <Icon name="play" className="w-6 h-6 text-zinc-900 ml-0.5" />
+                  </div>
+                  <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-zinc-200 rounded-b-2xl overflow-hidden">
+                    <div className="h-full bg-brand-yellow" style={{ width: `${Math.max(15, getProgress(spotlight))}%` }} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 mt-3 px-1">
+                  <div className="w-11 h-11 rounded-xl bg-amber-100 flex items-center justify-center text-2xl">{spotlight.emoji}</div>
+                  <div>
+                    <div className="text-[11px] font-bold text-zinc-400">JLPT {spotlight.level}</div>
+                    <div className="font-extrabold text-sm text-zinc-900">{spotLesson?.title || spotlight.title}</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Search & All / Ongoing / Completed Filter */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Icon name="explore" className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search any JLPT course (N5–N1)..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-white border border-zinc-200 text-xs font-semibold outline-none focus:ring-2 focus:ring-brand-yellow" />
+              </div>
+              <div className="flex gap-2">
+                {['All', 'Ongoing', 'Completed'].map(f => (
+                  <button key={f} onClick={() => setMyFilter(f)}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold ${myFilter === f ? 'bg-brand-yellow text-zinc-900' : 'text-zinc-500 bg-white border border-zinc-200'}`}>
+                    {f}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {filtered.map(c => {
+                const done = c.lessons.filter(l => l.completed).length;
+                return (
+                  <div key={c.id} onClick={() => openCourseDetail(c.id)}
+                    className="bg-white rounded-3xl p-3.5 shadow-card border border-zinc-100 flex items-center gap-3.5 cursor-pointer hover:border-brand-yellow transition">
+                    <div className={`w-24 h-24 rounded-2xl bg-gradient-to-br ${c.coverBg} flex items-center justify-center text-4xl shrink-0`}>
+                      {c.emoji}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="text-[11px] font-bold text-amber-600">JLPT {c.level}</span>
+                      <h3 className="font-extrabold text-sm text-zinc-900 line-clamp-2">{c.title}</h3>
+                      <div className="text-[11px] text-zinc-400 mt-1">👤 {c.mentor}</div>
+                      <div className="flex items-center justify-between mt-2">
+                        <span className="text-[11px] font-bold text-zinc-500">Lesson {done}/{c.lessons.length}</span>
+                        <span className="px-4 py-1 rounded-full bg-brand-yellow text-zinc-900 text-xs font-extrabold">Start</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      };
+
+      // -----------------------------------------------------------------------
+      // PROFILE TAB (Matches Screenshot 2 & 3 "Profile + Activity Bar Chart")
+      // -----------------------------------------------------------------------
+      const renderProfile = () => {
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const todayIdx = new Date().getDay();
+        return (
+          <div className="space-y-5 pb-24 md:pb-6 max-w-2xl mx-auto">
+            <div className="-mx-4 sm:mx-0 sm:rounded-[2rem] bg-brand-yellow px-5 pt-6 pb-8 text-center relative overflow-hidden">
+              <div className="flex items-center justify-between mb-2 relative z-10">
+                <h2 className="text-lg font-extrabold text-zinc-900">Profile</h2>
+                <button onClick={() => setTab('studio')} className="px-3 py-1 rounded-full bg-white/50 text-xs font-extrabold">CMS Studio</button>
+              </div>
+              <div className="w-24 h-24 rounded-full bg-white mx-auto flex items-center justify-center text-5xl shadow-lg ring-8 ring-white/30 relative z-10">
+                🧑🏻
+              </div>
+              <div className="mt-3 relative z-10">
+                <div className="text-lg font-extrabold text-zinc-900">Robbert Beker</div>
+                <div className="text-xs font-semibold text-zinc-800/70">@itsrobbert • JLPT Learner</div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 mt-5 relative z-10">
+                <div className="bg-white rounded-2xl p-3 shadow-sm">
+                  <div className="text-xl font-extrabold text-zinc-900">{courses.length}</div>
+                  <div className="text-[10px] font-bold text-zinc-500">All Courses</div>
+                </div>
+                <div className="bg-white rounded-2xl p-3 shadow-sm">
+                  <div className="text-xl font-extrabold text-zinc-900">{ongoingCoursesCount}</div>
+                  <div className="text-[10px] font-bold text-zinc-500">Ongoing</div>
+                </div>
+                <div className="bg-white rounded-2xl p-3 shadow-sm">
+                  <div className="text-xl font-extrabold text-zinc-900">{completedCoursesCount}</div>
+                  <div className="text-[10px] font-bold text-zinc-500">Completed</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Activity Chart */}
+            <div className="bg-white rounded-3xl p-5 shadow-card border border-zinc-100">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-extrabold text-sm text-zinc-900">Activity (Hours Studied)</h3>
+                <span className="text-xs font-bold text-zinc-400">This Week</span>
+              </div>
+              <div className="flex items-end justify-between h-40 gap-2 pt-4">
+                {activity.map((val, idx) => {
+                  const pct = Math.max(8, Math.min(100, (val / 8) * 100));
+                  const isToday = idx === todayIdx;
+                  return (
+                    <div key={idx} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                      <span className="text-[10px] font-bold text-zinc-400">{val}h</span>
+                      <div className="w-3 sm:w-4 bg-zinc-100 rounded-full h-24 flex items-end overflow-hidden">
+                        <div className={`w-full rounded-full transition-all ${isToday ? 'bg-brand-yellow' : 'bg-amber-200'}`}
+                          style={{ height: `${pct}%` }} />
+                      </div>
+                      <span className={`text-[11px] font-bold ${isToday ? 'text-zinc-900' : 'text-zinc-400'}`}>{days[idx]}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Menu Items */}
+            <div className="bg-white rounded-3xl shadow-card border border-zinc-100 divide-y divide-zinc-100">
+              <button onClick={() => setTab('mycourses')} className="w-full p-4 flex items-center justify-between hover:bg-zinc-50 rounded-t-3xl">
+                <span className="flex items-center gap-3 text-sm font-bold"><Icon name="bookmark" className="w-4 h-4" /> Bookmarks ({bookmarks.length})</span>
+                <Icon name="chevronRight" className="w-4 h-4 text-zinc-400" />
+              </button>
+              <button onClick={() => setTab('flashcards')} className="w-full p-4 flex items-center justify-between hover:bg-zinc-50">
+                <span className="flex items-center gap-3 text-sm font-bold"><Icon name="award" className="w-4 h-4" /> Kanji Library ({kanjiList.length} Kanji)</span>
+                <Icon name="chevronRight" className="w-4 h-4 text-zinc-400" />
+              </button>
+              <button onClick={() => setTab('studio')} className="w-full p-4 flex items-center justify-between hover:bg-zinc-50 rounded-b-3xl">
+                <span className="flex items-center gap-3 text-sm font-bold"><Icon name="studio" className="w-4 h-4" /> Open Creator CMS Dashboard</span>
+                <Icon name="chevronRight" className="w-4 h-4 text-zinc-400" />
+              </button>
+            </div>
+          </div>
+        );
+      };
+
+      // -----------------------------------------------------------------------
+      // EXPLORE TAB (Courses + OpenJLPT Live Sync)
+      // -----------------------------------------------------------------------
+      const renderExplore = () => (
+        <div className="space-y-5 pb-24 md:pb-6">
+          <div className="bg-white rounded-3xl p-5 shadow-card border border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-extrabold">Explore JLPT N5–N1 & OpenJLPT</h2>
+              <p className="text-xs text-zinc-500">Pull live vocabulary, kanji & grammar directly from evanclan/OpenJLPT on GitHub.</p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['n5', 'n4', 'n3', 'n2', 'n1'].map(lv => (
+                <button key={lv} onClick={() => syncOpenJLPT(lv)}
+                  className="px-3 py-1.5 rounded-full bg-brand-yellow hover:bg-brand-yellowDark text-zinc-900 font-extrabold text-xs">
+                  ☁️ Sync {lv.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {syncStatus && <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold px-4 py-2.5 rounded-2xl">{syncStatus}</div>}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {courses.map(c => (
+              <div key={c.id} onClick={() => openCourseDetail(c.id)}
+                className="bg-white rounded-3xl p-4 shadow-card border border-zinc-100 cursor-pointer hover:border-brand-yellow transition">
+                <div className={`h-32 rounded-2xl bg-gradient-to-br ${c.coverBg} flex items-center justify-center text-5xl`}>{c.emoji}</div>
+                <div className="mt-3">
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${c.badgeColor}`}>JLPT {c.level}</span>
+                  <h3 className="font-extrabold text-sm text-zinc-900 mt-1.5">{c.title}</h3>
+                  <p className="text-xs text-zinc-500 line-clamp-2 mt-1">{c.description}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+
+      // -----------------------------------------------------------------------
+      // SIDEBAR & MOBILE BOTTOM NAVIGATION
+      // -----------------------------------------------------------------------
+      const navItems = [
+        { id: 'home', label: 'Home', icon: 'home' },
+        { id: 'explore', label: 'Explore', icon: 'explore' },
+        { id: 'mycourses', label: 'My Courses', icon: 'courses' },
+        { id: 'flashcards', label: 'Kanji Cards', icon: 'cards' },
+        { id: 'game', label: 'Duck Hunt', icon: 'game' },
+        { id: 'practices', label: 'JLPT Exam', icon: 'practice' },
+        { id: 'studio', label: 'CMS Studio', icon: 'studio' },
+        { id: 'profile', label: 'Profile', icon: 'profile' },
+      ];
+
+      const switchTab = (id) => {
+        setOpenCourseId(null);
+        setTab(id);
+      };
+
+      const renderMainContent = () => {
+        if (openCourseId && selectedCourse) return renderCourseDetails();
+        if (tab === 'home') return renderHome();
+        if (tab === 'explore') return renderExplore();
+        if (tab === 'mycourses') return renderMyCourses();
+        if (tab === 'flashcards') return <div className="pb-24 md:pb-6"><KanjiFlashcards kanjiList={kanjiList} onAddKanji={(k) => setKanjiList(prev => [k, ...prev.filter(x => x.kanji !== k.kanji)])} onLogStudy={logStudyMinutes} /></div>;
+        if (tab === 'game') return <div className="pb-24 md:pb-6"><KanjiDuckHunt kanjiList={kanjiList} onLogStudy={logStudyMinutes} /></div>;
+        if (tab === 'practices') return <div className="pb-24 md:pb-6"><JLPTPractice questions={questions} setQuestions={setQuestions} kanjiList={kanjiList} openJlptCache={openJlptCache} onLogStudy={logStudyMinutes} /></div>;
+        if (tab === 'studio') return <div className="pb-24 md:pb-6"><CMSDashboard courses={courses} setCourses={setCourses} onOpenCourse={(cid) => { setTab('mycourses'); openCourseDetail(cid); }} onSyncOpenJLPT={syncOpenJLPT} syncStatus={syncStatus} /></div>;
+        if (tab === 'profile') return renderProfile();
+      };
+
+      return (
+        <div className="min-h-screen flex flex-col">
+          {/* Top Desktop Preview Switcher Bar */}
+          <div className="hidden md:flex items-center justify-between px-6 py-2.5 bg-white border-b border-zinc-100 sticky top-0 z-40">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-brand-yellow flex items-center justify-center font-extrabold text-sm">黄</div>
+              <span className="font-extrabold text-sm tracking-tight">KiiroNihongo <span className="text-zinc-400 font-semibold">• JLPT N5–N1 LMS</span></span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setMobilePreview(!mobilePreview)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition ${mobilePreview ? 'bg-brand-yellow border-brand-yellow text-zinc-900' : 'bg-zinc-50 border-zinc-200 text-zinc-700'}`}>
+                <Icon name={mobilePreview ? 'monitor' : 'phone'} className="w-3.5 h-3.5" />
+                {mobilePreview ? 'Switch to Full PC/Tablet' : 'Preview Phone App Look'}
+              </button>
+              <button onClick={() => switchTab('studio')}
+                className="px-3.5 py-1.5 rounded-full bg-zinc-900 text-white text-xs font-bold">
+                ✏️ CMS Studio
+              </button>
+            </div>
+          </div>
+
+          {mobilePreview ? (
+            /* PHONE MOCKUP FRAME ON DESKTOP */
+            <div className="flex-1 flex items-center justify-center py-6 px-4 bg-[#FFF7D6]">
+              <div className="w-[390px] h-[780px] bg-[#FFFDF5] rounded-[3rem] shadow-2xl border-[8px] border-zinc-900 overflow-hidden flex flex-col relative">
+                <div className="flex-1 overflow-y-auto no-scrollbar px-4 pt-2 pb-24">
+                  {renderMainContent()}
+                </div>
+                {/* Mobile Bottom Nav inside Phone Frame */}
+                <div className="absolute bottom-0 left-0 right-0 bg-white shadow-nav rounded-t-3xl px-2 py-2 flex items-center justify-around border-t border-zinc-100">
+                  {[
+                    { id: 'home', label: 'Home', icon: 'home' },
+                    { id: 'explore', label: 'Explore', icon: 'explore' },
+                    { id: 'mycourses', label: 'My Courses', icon: 'courses', center: true },
+                    { id: 'practices', label: 'Practices', icon: 'practice' },
+                    { id: 'profile', label: 'Profile', icon: 'profile' },
+                  ].map(item => item.center ? (
+                    <button key={item.id} onClick={() => switchTab(item.id)} className="flex flex-col items-center -mt-7">
+                      <div className="w-14 h-14 rounded-full bg-brand-yellow shadow-glow flex items-center justify-center border-4 border-white">
+                        <Icon name={item.icon} className="w-6 h-6 text-zinc-900" />
+                      </div>
+                      <span className="text-[10px] font-bold text-zinc-700 mt-0.5">{item.label}</span>
+                    </button>
+                  ) : (
+                    <button key={item.id} onClick={() => switchTab(item.id)}
+                      className={`flex flex-col items-center px-2 py-1 ${tab === item.id ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                      <Icon name={item.icon} className="w-5 h-5" />
+                      <span className="text-[10px] font-bold mt-0.5">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* RESPONSIVE PC / TABLET / MOBILE LAYOUT */
+            <div className="flex-1 flex max-w-7xl w-full mx-auto">
+              {/* Tablet / Desktop Left Sidebar */}
+              <aside className="hidden md:flex flex-col w-60 lg:w-64 shrink-0 p-4 gap-1.5 sticky top-14 h-[calc(100vh-3.5rem)]">
+                {navItems.map(item => (
+                  <button key={item.id} onClick={() => switchTab(item.id)}
+                    className={`flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition ${tab === item.id && !openCourseId ? 'bg-brand-yellow text-zinc-900 shadow-sm' : 'text-zinc-600 hover:bg-white'}`}>
+                    <Icon name={item.icon} className="w-5 h-5" />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+                <div className="mt-auto bg-white rounded-3xl p-4 border border-zinc-100 shadow-sm">
+                  <div className="text-xs font-extrabold text-zinc-900">OpenJLPT + KanjiAPI</div>
+                  <p className="text-[11px] text-zinc-500 mt-1">Free CC BY-SA 4.0 Japanese curriculum & KANJIDIC live API.</p>
+                </div>
+              </aside>
+
+              {/* Main Responsive Content */}
+              <main className="flex-1 min-w-0 px-4 sm:px-6 pt-3 md:pt-6">
+                {renderMainContent()}
+              </main>
+            </div>
+          )}
+
+          {/* Real Mobile Bottom Navigation (Visible on Mobile Screens < 768px) */}
+          <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white shadow-nav rounded-t-3xl px-2 py-2 flex items-center justify-around border-t border-zinc-100">
+            {[
+              { id: 'home', label: 'Home', icon: 'home' },
+              { id: 'explore', label: 'Explore', icon: 'explore' },
+              { id: 'mycourses', label: 'My Courses', icon: 'courses', center: true },
+              { id: 'practices', label: 'Practices', icon: 'practice' },
+              { id: 'profile', label: 'Profile', icon: 'profile' },
+            ].map(item => item.center ? (
+              <button key={item.id} onClick={() => switchTab(item.id)} className="flex flex-col items-center -mt-7">
+                <div className="w-14 h-14 rounded-full bg-brand-yellow shadow-glow flex items-center justify-center border-4 border-white">
+                  <Icon name={item.icon} className="w-6 h-6 text-zinc-900" />
+                </div>
+                <span className="text-[10px] font-bold text-zinc-800 mt-0.5">{item.label}</span>
+              </button>
+            ) : (
+              <button key={item.id} onClick={() => switchTab(item.id)}
+                className={`flex flex-col items-center px-2 py-1 ${tab === item.id ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                <Icon name={item.icon} className="w-5 h-5" />
+                <span className="text-[10px] font-bold mt-0.5">{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

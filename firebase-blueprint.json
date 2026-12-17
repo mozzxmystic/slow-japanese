@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public learner or creator profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["learner", "creator"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private PII record for a user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserStats": {
+      "title": "UserStats",
+      "description": "Aggregated user study metrics, Duck Hunt high score, and weekly minutes.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "duckHighScore": { "type": "number" },
+        "quizzesCompleted": { "type": "number" },
+        "totalCorrect": { "type": "number" },
+        "totalAnswered": { "type": "number" },
+        "weeklyMinutes": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "duckHighScore", "quizzesCompleted", "totalCorrect", "totalAnswered", "weeklyMinutes", "updatedAt"]
+    },
+    "KanjiMastery": {
+      "title": "KanjiMastery",
+      "description": "Per-kanji mastery status for a learner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kanji": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "level": { "type": "string", "enum": ["N5", "N4", "N3", "N2", "N1"] },
+        "mastered": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "kanji", "level", "mastered", "updatedAt"]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Per-lesson completion record for a learner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "completed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "courseId", "lessonId", "completed", "updatedAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Bookmarked course reference for a learner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "courseId", "createdAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Creator-edited or custom JLPT course module.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["N5", "N4", "N3", "N2", "N1"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "mentorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "duration": { "type": "string", "maxLength": 50 },
+        "coverType": { "type": "string", "enum": ["openjlpt", "custom"] },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "authorId", "level", "title", "description", "mentorName", "duration", "coverType", "isPublished", "createdAt", "updatedAt"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "Editable lesson material with furigana text inside a course.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "duration": { "type": "string", "maxLength": 50 },
+        "orderIndex": { "type": "number" },
+        "contentText": { "type": "string", "maxLength": 20000 },
+        "openJlptRef": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lessonId", "courseId", "authorId", "title", "duration", "orderIndex", "contentText", "createdAt", "updatedAt"]
+    },
+    "LessonMedia": {
+      "title": "LessonMedia",
+      "description": "Video, image, or document media attached to a lesson (local upload or external URL).",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaType": { "type": "string", "enum": ["video", "image", "document"] },
+        "sourceType": { "type": "string", "enum": ["local", "link"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "lessonId", "courseId", "authorId", "mediaType", "sourceType", "title", "url", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public learner profile without PII."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated private email record."
+    },
+    "/users/{userId}/stats/summary": {
+      "schema": { "$ref": "#/entities/UserStats" },
+      "description": "Aggregated learner study metrics and game high scores."
+    },
+    "/users/{userId}/kanjiMastery/{kanjiId}": {
+      "schema": { "$ref": "#/entities/KanjiMastery" },
+      "description": "Mastered kanji entries per learner."
+    },
+    "/users/{userId}/lessonProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/LessonProgress" },
+      "description": "Completed lesson tracking per learner."
+    },
+    "/users/{userId}/bookmarks/{courseId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Saved course bookmarks per learner."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Editable JLPT N5-N1 courses created or customized in CMS Studio."
+    },
+    "/courses/{courseId}/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/Lesson" },
+      "description": "Editable lessons inside a course."
+    },
+    "/courses/{courseId}/lessons/{lessonId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/LessonMedia" },
+      "description": "Videos, images, and documents attached to a lesson."
+    }
+  }
+}

@@ -1,0 +1,896 @@
+import React, { useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  Bell,
+  Bookmark,
+  BookOpen,
+  ChevronRight,
+  Droplet,
+  FileCheck2,
+  Gamepad2,
+  GraduationCap,
+  Home,
+  LogIn,
+  LogOut,
+  PenSquare,
+  Play,
+  Search,
+  Settings,
+  Sparkles,
+  Sun,
+  User as UserIcon,
+} from 'lucide-react';
+import type {
+  AppTheme,
+  CourseItem,
+  JlptLevel,
+  OpenJlptMeta,
+  StudioTarget,
+  UserStatsData,
+} from '../../types/lms';
+import { CoursePlayer } from '../CoursePlayer';
+import { LearnLibrary, type LearnSubTab } from '../LearnLibrary';
+import { GamesHub, type GameKind } from '../GamesHub';
+import { JlptExamSimulator } from '../JlptExamSimulator';
+
+export type MobileTab = 'home' | 'learn' | 'courses' | 'games' | 'exams' | 'profile';
+
+interface MobileAppShellProps {
+  user: User | null;
+  meta: OpenJlptMeta | null;
+  allCourses: CourseItem[];
+  curriculumLoading: boolean;
+  curriculumError: string;
+  stats: UserStatsData;
+  masteredKanji: string[];
+  completedLessons: Record<string, boolean>;
+  bookmarks: string[];
+  activeTab: MobileTab;
+  openCourseId: string | null;
+  appTheme: AppTheme;
+  onChangeTab: (tab: MobileTab) => void;
+  onOpenCourse: (courseId: string | null) => void;
+  onToggleBookmark: (courseId: string) => void;
+  onToggleLessonComplete: (courseId: string, lessonId: string) => void;
+  onToggleMasteredKanji: (kanji: string, level: JlptLevel) => void;
+  onLogStudyMinutes: (mins: number) => void;
+  onSaveHighScore: (score: number) => void;
+  onRecordQuizResult: (correct: number, total: number) => void;
+  onSignIn: () => Promise<unknown>;
+  onSignOut: () => Promise<unknown>;
+  onOpenStudio: (target?: StudioTarget) => void;
+  onChangeTheme: (theme?: AppTheme) => void;
+  onShowSplash: () => void;
+  isEmbeddedPreview?: boolean;
+}
+
+const LEVEL_EMBLEM: Record<JlptLevel, { kana: string; bg: string; accent: string }> = {
+  N5: { kana: 'あ', bg: 'bg-amber-100', accent: 'text-amber-900' },
+  N4: { kana: '漢', bg: 'bg-sky-100', accent: 'text-sky-900' },
+  N3: { kana: '語', bg: 'bg-emerald-100', accent: 'text-emerald-900' },
+  N2: { kana: '文', bg: 'bg-purple-100', accent: 'text-purple-900' },
+  N1: { kana: '極', bg: 'bg-rose-100', accent: 'text-rose-900' },
+};
+
+export const MobileAppShell: React.FC<MobileAppShellProps> = ({
+  user,
+  meta,
+  allCourses,
+  curriculumLoading,
+  curriculumError,
+  stats,
+  masteredKanji,
+  completedLessons,
+  bookmarks,
+  activeTab,
+  openCourseId,
+  appTheme,
+  onChangeTab,
+  onOpenCourse,
+  onToggleBookmark,
+  onToggleLessonComplete,
+  onToggleMasteredKanji,
+  onLogStudyMinutes,
+  onSaveHighScore,
+  onRecordQuizResult,
+  onSignIn,
+  onSignOut,
+  onOpenStudio,
+  onChangeTheme,
+  onShowSplash,
+  isEmbeddedPreview = false,
+}) => {
+  const [levelFilter, setLevelFilter] = useState<JlptLevel | 'ALL'>('ALL');
+  const [myFilter, setMyFilter] = useState<'All' | 'Ongoing' | 'Completed'>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [learnInitialTab, setLearnInitialTab] = useState<LearnSubTab>('hiragana');
+  const [gameInitialKind, setGameInitialKind] = useState<GameKind>('hub');
+
+  const selectedCourse = allCourses.find((c) => c.id === openCourseId) || null;
+
+  const openLearnSection = (section: LearnSubTab = 'hiragana') => {
+    setLearnInitialTab(section);
+    onOpenCourse(null);
+    onChangeTab('learn');
+  };
+
+  const openGamesSection = (kind: GameKind = 'hub') => {
+    setGameInitialKind(kind);
+    onOpenCourse(null);
+    onChangeTab('games');
+  };
+
+  const getCourseProgress = (course: CourseItem) => {
+    if (!course.lessons.length) return 0;
+    const done = course.lessons.filter((l) => completedLessons[l.id]).length;
+    return Math.round((done / course.lessons.length) * 100);
+  };
+
+  const firstName = user?.displayName?.split(' ')[0] || 'Learner';
+
+  // -------------------------------------------------------------------------
+  // Mobile Home Screen (Matches Inspo Center Phone)
+  // -------------------------------------------------------------------------
+  const renderMobileHome = () => {
+    const continueCourses = allCourses.slice(0, 4);
+    const filteredCourses =
+      levelFilter === 'ALL'
+        ? allCourses
+        : allCourses.filter((c) => c.level === levelFilter);
+
+    return (
+      <div className="space-y-5">
+        {/* Marigold Yellow Curved Header */}
+        <div className="bg-[#FFD21E] px-5 pt-5 pb-20 rounded-b-[2rem]">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => onChangeTab('profile')}
+              className="flex items-center gap-3 min-w-0 text-left"
+            >
+              <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-zinc-900 font-bold text-sm shrink-0 overflow-hidden shadow-xs">
+                {user?.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={firstName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <UserIcon className="w-5 h-5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-zinc-800/80">Konnichiwa</div>
+                <div className="text-sm font-extrabold text-zinc-950 truncate">
+                  Hello, {firstName}
+                </div>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onChangeTheme()}
+                title={appTheme === 'yellow' ? 'Switch to Blue Theme' : 'Switch to Yellow Theme'}
+                className="w-9 h-9 rounded-full bg-white/45 hover:bg-white text-zinc-900 flex items-center justify-center transition-colors"
+              >
+                {appTheme === 'yellow' ? (
+                  <Droplet className="w-4 h-4" />
+                ) : (
+                  <Sun className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenStudio()}
+                title="Open CMS Studio"
+                className="w-9 h-9 rounded-full bg-white/45 hover:bg-white text-zinc-900 flex items-center justify-center transition-colors"
+              >
+                <PenSquare className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab('profile')}
+                title="Profile & Settings"
+                className="w-9 h-9 rounded-full bg-white/45 hover:bg-white text-zinc-900 flex items-center justify-center transition-colors"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab('exams')}
+                title="JLPT Practice"
+                className="w-9 h-9 rounded-full bg-white/45 hover:bg-white text-zinc-900 flex items-center justify-center transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between mt-5">
+            <h2 className="text-sm font-extrabold text-zinc-950">Continue Course</h2>
+            <button
+              type="button"
+              onClick={() => onChangeTab('courses')}
+              className="text-xs font-semibold text-zinc-800 flex items-center"
+            >
+              <span>view all</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Overlapping Continue Course Carousel */}
+        <div className="-mt-16 px-4">
+          {curriculumLoading ? (
+            <div className="h-28 rounded-3xl bg-white border border-zinc-200 animate-pulse" />
+          ) : curriculumError ? (
+            <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 text-xs text-rose-700">
+              {curriculumError}
+            </div>
+          ) : (
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2 snap-x">
+              {continueCourses.map((course) => {
+                const emblem = LEVEL_EMBLEM[course.level];
+                const doneCount = course.lessons.filter((l) => completedLessons[l.id]).length;
+                return (
+                  <div
+                    key={course.id}
+                    onClick={() => onOpenCourse(course.id)}
+                    className="min-w-[295px] w-[86%] shrink-0 snap-start bg-white rounded-3xl p-3.5 border border-zinc-100 shadow-[0_8px_24px_rgba(24,24,27,0.06)] flex items-center gap-3.5 cursor-pointer"
+                  >
+                    <div
+                      className={`w-20 h-20 rounded-2xl ${emblem.bg} ${emblem.accent} flex flex-col items-center justify-center shrink-0`}
+                    >
+                      <span className="jp-font text-2xl font-extrabold">{emblem.kana}</span>
+                      <span className="text-[10px] font-bold mt-0.5">{course.level}</span>
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[11px] font-medium text-zinc-400">
+                        JLPT {course.level} · {course.coverType === 'openjlpt' ? 'OpenJLPT' : 'Studio'}
+                      </div>
+                      <div className="font-bold text-sm text-zinc-900 line-clamp-2 leading-snug mt-0.5">
+                        {course.title}
+                      </div>
+                      <div className="flex items-center justify-between mt-2.5 gap-2">
+                        <span className="text-[11px] font-semibold text-zinc-500 tabular-nums">
+                          Unit {doneCount}/{course.lessons.length}
+                        </span>
+                        <span className="px-3.5 py-1 rounded-full bg-[#FFD21E] text-zinc-950 text-xs font-bold">
+                          Start
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Practice & Minigames Stack */}
+        <div className="px-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-zinc-900">Practice & Minigames</h2>
+            <button
+              type="button"
+              onClick={() => onChangeTab('exams')}
+              className="text-xs font-semibold text-zinc-500 flex items-center"
+            >
+              <span>view all</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            <div
+              onClick={() => openLearnSection('hiragana')}
+              className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="font-bold text-sm text-zinc-900">Hiragana, Katakana & Kanji Library</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
+                  Audio charts, variation rules & official stroke tracing
+                </div>
+              </div>
+              <span className="px-3.5 py-2 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold shrink-0">
+                Learn
+              </span>
+            </div>
+
+            <div
+              onClick={() => openGamesSection('hub')}
+              className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="font-bold text-sm text-zinc-900">Kanji Flashcards & Duck Hunt</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
+                  {masteredKanji.length} mastered · Best {stats.duckHighScore} pts
+                </div>
+              </div>
+              <span className="px-3.5 py-2 rounded-xl bg-[#FFD21E] text-zinc-950 text-xs font-bold shrink-0">
+                Games
+              </span>
+            </div>
+
+            <div
+              onClick={() => onChangeTab('exams')}
+              className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="font-bold text-sm text-zinc-900">JLPT Practice & Past Exams</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
+                  1,257 open-source N5–N1 questions
+                </div>
+              </div>
+              <span className="px-3.5 py-2 rounded-xl bg-zinc-100 text-zinc-800 text-xs font-bold shrink-0">
+                Open
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Best Courses for You (N5-N1 Filter + Horizontal Cards) */}
+        <div className="px-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-zinc-900">JLPT Courses (N5–N1)</h2>
+            {meta && (
+              <span className="text-[11px] text-zinc-500 tabular-nums">
+                {meta.counts.vocab.total.toLocaleString()} vocab
+              </span>
+            )}
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+            {(['ALL', 'N5', 'N4', 'N3', 'N2', 'N1'] as const).map((lv) => (
+              <button
+                key={lv}
+                type="button"
+                onClick={() => setLevelFilter(lv)}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  levelFilter === lv
+                    ? 'bg-[#FFD21E] text-zinc-950'
+                    : 'bg-white text-zinc-600 border border-zinc-200'
+                }`}
+              >
+                {lv === 'ALL' ? 'All Levels' : `JLPT ${lv}`}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
+            {filteredCourses.map((course) => {
+              const emblem = LEVEL_EMBLEM[course.level];
+              const saved = bookmarks.includes(course.id);
+              return (
+                <div
+                  key={course.id}
+                  onClick={() => onOpenCourse(course.id)}
+                  className="w-60 shrink-0 bg-white rounded-3xl p-3 border border-zinc-100 shadow-xs cursor-pointer"
+                >
+                  <div
+                    className={`h-28 rounded-2xl ${emblem.bg} ${emblem.accent} flex flex-col items-center justify-center relative`}
+                  >
+                    <span className="jp-font text-4xl font-extrabold">{emblem.kana}</span>
+                    <span className="text-xs font-bold mt-0.5">JLPT {course.level}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleBookmark(course.id);
+                      }}
+                      className="absolute bottom-2 right-2 w-8 h-8 rounded-xl bg-white shadow-xs flex items-center justify-center"
+                    >
+                      <Bookmark
+                        className={`w-4 h-4 ${
+                          saved ? 'fill-[#FFD21E] text-[#FFD21E]' : 'text-zinc-500'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="mt-2.5 px-1 space-y-1">
+                    <div className="text-[11px] font-medium text-zinc-400">
+                      JLPT {course.level} · {course.lessons.length} units
+                    </div>
+                    <div className="font-bold text-sm text-zinc-900 line-clamp-1">
+                      {course.title}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">{course.mentorName}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // -------------------------------------------------------------------------
+  // Mobile My Courses Screen (Matches Inspo Left Phone)
+  // -------------------------------------------------------------------------
+  const renderMobileCourses = () => {
+    const filtered = allCourses.filter((c) => {
+      const p = getCourseProgress(c);
+      if (myFilter === 'Ongoing' && p === 100) return false;
+      if (myFilter === 'Completed' && p < 100) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return c.title.toLowerCase().includes(q) || c.level.toLowerCase().includes(q);
+      }
+      return true;
+    });
+
+    const spotlight = allCourses[0];
+    const spotlightEmblem = spotlight ? LEVEL_EMBLEM[spotlight.level] : LEVEL_EMBLEM.N5;
+
+    return (
+      <div className="space-y-4">
+        <div className="bg-[#FFD21E] px-5 pt-5 pb-20 rounded-b-[2rem]">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-lg font-extrabold text-zinc-950">My Courses</h1>
+            <button
+              type="button"
+              onClick={() => onOpenStudio()}
+              className="px-3.5 py-1.5 rounded-full bg-white/50 hover:bg-white text-zinc-950 text-xs font-bold flex items-center gap-1"
+            >
+              <PenSquare className="w-3.5 h-3.5" />
+              <span>CMS Studio</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Spotlight Card */}
+        {spotlight && (
+          <div className="-mt-16 px-4">
+            <div
+              onClick={() => onOpenCourse(spotlight.id)}
+              className="bg-white rounded-3xl p-3 border border-zinc-100 shadow-[0_8px_24px_rgba(24,24,27,0.06)] cursor-pointer"
+            >
+              <div
+                className={`h-32 rounded-2xl ${spotlightEmblem.bg} flex items-center justify-center relative`}
+              >
+                <div className="w-12 h-12 rounded-full bg-white shadow-md flex items-center justify-center">
+                  <Play className="w-5 h-5 text-zinc-900 ml-0.5 fill-zinc-900" />
+                </div>
+                <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-black/10 rounded-b-2xl overflow-hidden">
+                  <div
+                    className="h-full bg-[#FFD21E]"
+                    style={{ width: `${Math.max(12, getCourseProgress(spotlight))}%` }}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-3 mt-3 px-1">
+                <div
+                  className={`w-10 h-10 rounded-xl ${spotlightEmblem.bg} ${spotlightEmblem.accent} flex items-center justify-center font-bold text-sm shrink-0`}
+                >
+                  {spotlight.level}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium text-zinc-400">Featured Curriculum</div>
+                  <div className="font-bold text-sm text-zinc-900 truncate">{spotlight.title}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Search & Filter */}
+        <div className="px-4 space-y-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search JLPT N5–N1 course..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-white border border-zinc-200 text-xs font-medium outline-none focus:border-zinc-900"
+            />
+          </div>
+
+          <div className="flex gap-2">
+            {(['All', 'Ongoing', 'Completed'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setMyFilter(f)}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold ${
+                  myFilter === f
+                    ? 'bg-[#FFD21E] text-zinc-950'
+                    : 'bg-white text-zinc-500 border border-zinc-200'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-3">
+            {filtered.map((course) => {
+              const emblem = LEVEL_EMBLEM[course.level];
+              const done = course.lessons.filter((l) => completedLessons[l.id]).length;
+              return (
+                <div
+                  key={course.id}
+                  onClick={() => onOpenCourse(course.id)}
+                  className="bg-white rounded-3xl p-3.5 border border-zinc-100 shadow-xs flex items-center gap-3.5 cursor-pointer"
+                >
+                  <div
+                    className={`w-20 h-20 rounded-2xl ${emblem.bg} ${emblem.accent} flex flex-col items-center justify-center shrink-0`}
+                  >
+                    <span className="jp-font text-2xl font-extrabold">{emblem.kana}</span>
+                    <span className="text-[10px] font-bold">{course.level}</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[11px] font-semibold text-amber-700">
+                      JLPT {course.level}
+                    </div>
+                    <h3 className="font-bold text-sm text-zinc-900 line-clamp-2 leading-snug">
+                      {course.title}
+                    </h3>
+                    <div className="flex items-center justify-between mt-2 gap-2">
+                      <span className="text-[11px] font-semibold text-zinc-500 tabular-nums">
+                        Unit {done}/{course.lessons.length}
+                      </span>
+                      <span className="px-3.5 py-1 rounded-full bg-[#FFD21E] text-zinc-950 text-xs font-bold">
+                        Start
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // -------------------------------------------------------------------------
+  // Mobile Profile Screen (Matches Inspo Right Phone)
+  // -------------------------------------------------------------------------
+  const renderMobileProfile = () => {
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const todayIdx = new Date().getDay();
+
+    return (
+      <div className="space-y-5">
+        <div className="bg-[#FFD21E] px-5 pt-5 pb-7 rounded-b-[2rem] text-center space-y-4">
+          <div className="flex items-center justify-between">
+            <h1 className="text-lg font-extrabold text-zinc-950">Profile</h1>
+            {user ? (
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="px-3 py-1.5 rounded-full bg-white/50 text-zinc-900 text-xs font-bold flex items-center gap-1"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void onSignIn()}
+                className="px-3 py-1.5 rounded-full bg-zinc-950 text-white text-xs font-bold flex items-center gap-1"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
+          </div>
+
+          <div className="w-20 h-20 rounded-full bg-white mx-auto flex items-center justify-center shadow-md ring-6 ring-white/35 overflow-hidden">
+            {user?.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={firstName}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <UserIcon className="w-9 h-9 text-zinc-800" />
+            )}
+          </div>
+
+          <div>
+            <div className="text-base font-extrabold text-zinc-950">
+              {user ? user.displayName : 'Guest Learner'}
+            </div>
+            <div className="text-xs font-medium text-zinc-800/80">
+              {user ? 'Synced with Firebase Firestore' : 'Sign in to save progress'}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 pt-1">
+            <div className="bg-white rounded-2xl p-3 shadow-xs">
+              <div className="text-lg font-extrabold text-zinc-950 tabular-nums">
+                {masteredKanji.length}
+              </div>
+              <div className="text-[10px] font-semibold text-zinc-500">Kanji</div>
+            </div>
+            <div className="bg-white rounded-2xl p-3 shadow-xs">
+              <div className="text-lg font-extrabold text-zinc-950 tabular-nums">
+                {stats.duckHighScore}
+              </div>
+              <div className="text-[10px] font-semibold text-zinc-500">Duck Best</div>
+            </div>
+            <div className="bg-white rounded-2xl p-3 shadow-xs">
+              <div className="text-lg font-extrabold text-zinc-950 tabular-nums">
+                {stats.quizzesCompleted}
+              </div>
+              <div className="text-[10px] font-semibold text-zinc-500">Quizzes</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Activity Chart */}
+        <div className="px-4 space-y-4">
+          <div className="bg-white rounded-3xl p-4 border border-zinc-100 shadow-xs">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-bold text-sm text-zinc-900">Activity (Minutes)</h2>
+              <span className="text-xs text-zinc-400">This Week</span>
+            </div>
+            <div className="flex items-end justify-between h-36 gap-1.5 pt-2">
+              {days.map((d, idx) => {
+                const mins = stats.weeklyMinutes[String(idx)] || 0;
+                const pct = Math.max(8, Math.min(100, (mins / 120) * 100));
+                const isToday = idx === todayIdx;
+                return (
+                  <div key={d} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+                    <span className="text-[10px] font-mono text-zinc-400 tabular-nums">{mins}m</span>
+                    <div className="w-3 bg-zinc-100 rounded-full h-20 flex items-end overflow-hidden">
+                      <div
+                        className={`w-full rounded-full ${isToday ? 'bg-[#FFD21E]' : 'bg-amber-200'}`}
+                        style={{ height: `${pct}%` }}
+                      />
+                    </div>
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        isToday ? 'text-zinc-950' : 'text-zinc-400'
+                      }`}
+                    >
+                      {d}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Theme & Splash Screen Card */}
+          <div className="bg-white rounded-3xl p-4 border border-zinc-100 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-sm text-zinc-900">App Theme Color</span>
+              <span className="text-[11px] font-semibold text-zinc-500 capitalize">
+                {appTheme === 'blue' ? 'Yukkuri Blue' : 'Marigold Yellow'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChangeTheme('yellow')}
+                className={`py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
+                  appTheme === 'yellow'
+                    ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
+                    : 'bg-zinc-50 border-zinc-200 text-zinc-600'
+                }`}
+              >
+                <Sun className="w-4 h-4" />
+                <span>Yellow-ish</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTheme('blue')}
+                className={`py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
+                  appTheme === 'blue'
+                    ? 'bg-blue-600 border-blue-700 text-white'
+                    : 'bg-zinc-50 border-zinc-200 text-zinc-600'
+                }`}
+              >
+                <Droplet className="w-4 h-4" />
+                <span>Blue-ish</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onShowSplash}
+              className="w-full py-2.5 px-3 rounded-2xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-bold flex items-center justify-center gap-2"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+              <span>Preview Yukkuri Splash Screen</span>
+            </button>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-zinc-100 shadow-xs divide-y divide-zinc-100 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => onChangeTab('courses')}
+              className="w-full p-4 flex items-center justify-between text-sm font-semibold text-zinc-800 hover:bg-zinc-50"
+            >
+              <span className="flex items-center gap-3">
+                <Bookmark className="w-4 h-4 text-zinc-500" />
+                <span>Saved Bookmarks ({bookmarks.length})</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-zinc-400" />
+            </button>
+            <button
+              type="button"
+              onClick={() => openLearnSection('hiragana')}
+              className="w-full p-4 flex items-center justify-between text-sm font-semibold text-zinc-800 hover:bg-zinc-50"
+            >
+              <span className="flex items-center gap-3">
+                <GraduationCap className="w-4 h-4 text-zinc-500" />
+                <span>Learn Kana, Kanji & Stroke Order</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-zinc-400" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenStudio()}
+              className="w-full p-4 flex items-center justify-between text-sm font-semibold text-zinc-800 hover:bg-zinc-50"
+            >
+              <span className="flex items-center gap-3">
+                <PenSquare className="w-4 h-4 text-zinc-500" />
+                <span>Open CMS Studio</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-zinc-400" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // -------------------------------------------------------------------------
+  // Mobile Content Router
+  // -------------------------------------------------------------------------
+  const renderContent = () => {
+    if (selectedCourse) {
+      return (
+        <div className="p-4">
+          <CoursePlayer
+            course={selectedCourse}
+            completedLessons={completedLessons}
+            isBookmarked={bookmarks.includes(selectedCourse.id)}
+            onBack={() => onOpenCourse(null)}
+            onToggleBookmark={onToggleBookmark}
+            onToggleLessonComplete={onToggleLessonComplete}
+            onOpenFlashcards={() => openGamesSection('flashcards')}
+            onOpenDuckHunt={() => openGamesSection('duckhunt')}
+            onOpenExam={() => {
+              onOpenCourse(null);
+              onChangeTab('exams');
+            }}
+            onOpenStudio={onOpenStudio}
+            layoutMode="mobile"
+          />
+        </div>
+      );
+    }
+
+    if (activeTab === 'home') return renderMobileHome();
+    if (activeTab === 'courses') return renderMobileCourses();
+    if (activeTab === 'learn') {
+      return (
+        <div className="p-4">
+          <LearnLibrary
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMasteredKanji}
+            onLogStudyMinutes={onLogStudyMinutes}
+            initialSubTab={learnInitialTab}
+            layoutMode="mobile"
+          />
+        </div>
+      );
+    }
+    if (activeTab === 'games') {
+      return (
+        <div className="p-4">
+          <GamesHub
+            highScore={stats.duckHighScore}
+            masteredKanji={masteredKanji}
+            initialGame={gameInitialKind}
+            onSaveHighScore={onSaveHighScore}
+            onToggleMastered={onToggleMasteredKanji}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode="mobile"
+          />
+        </div>
+      );
+    }
+    if (activeTab === 'exams') {
+      return (
+        <div className="p-4">
+          <JlptExamSimulator onRecordQuizResult={onRecordQuizResult} layoutMode="mobile" />
+        </div>
+      );
+    }
+    return renderMobileProfile();
+  };
+
+  const navBar = (
+    <nav
+      className={`${
+        isEmbeddedPreview ? 'absolute' : 'fixed'
+      } bottom-0 left-0 right-0 z-40 bg-white border-t border-zinc-200 px-2 py-1.5 flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]`}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          onOpenCourse(null);
+          onChangeTab('home');
+        }}
+        className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
+          activeTab === 'home' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
+        }`}
+      >
+        <Home className="w-5 h-5" />
+        <span className="text-[10px] font-bold mt-0.5">Home</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => openLearnSection('hiragana')}
+        className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
+          activeTab === 'learn' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
+        }`}
+      >
+        <GraduationCap className="w-5 h-5" />
+        <span className="text-[10px] font-bold mt-0.5">Learn</span>
+      </button>
+
+      {/* Center Elevated Marigold Courses Button */}
+      <button
+        type="button"
+        onClick={() => {
+          onOpenCourse(null);
+          onChangeTab('courses');
+        }}
+        className="flex flex-col items-center -mt-6"
+      >
+        <div className="w-12 h-12 rounded-full bg-[#FFD21E] border-4 border-white shadow-md flex items-center justify-center text-zinc-950">
+          <BookOpen className="w-5 h-5" />
+        </div>
+        <span className="text-[10px] font-bold text-zinc-800 mt-0.5">Courses</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => openGamesSection('hub')}
+        className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
+          activeTab === 'games' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
+        }`}
+      >
+        <Gamepad2 className="w-5 h-5" />
+        <span className="text-[10px] font-bold mt-0.5">Games</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          onOpenCourse(null);
+          onChangeTab('exams');
+        }}
+        className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
+          activeTab === 'exams' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
+        }`}
+      >
+        <FileCheck2 className="w-5 h-5" />
+        <span className="text-[10px] font-bold mt-0.5">Exams</span>
+      </button>
+    </nav>
+  );
+
+  return (
+    <div
+      className={`bg-[#FAF9F5] ${
+        isEmbeddedPreview ? 'h-full overflow-y-auto no-scrollbar pb-24' : 'min-h-screen pb-24'
+      }`}
+    >
+      {renderContent()}
+      {navBar}
+    </div>
+  );
+};

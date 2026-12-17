@@ -1,0 +1,256 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans JP', sans-serif;
+    background-color: #FAF9F5;
+    color: #18181B;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .jp-font {
+    font-family: 'Noto Sans JP', 'Plus Jakarta Sans', sans-serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Rock-solid 3D Flashcard Flip without mirrored text */
+.flashcard-scene {
+  perspective: 1200px;
+}
+.flashcard-card {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.flashcard-card.is-flipped {
+  transform: rotateY(180deg);
+}
+.flashcard-face {
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+.flashcard-face-front {
+  transform: rotateY(0deg);
+}
+.flashcard-face-back {
+  transform: rotateY(180deg);
+}
+
+@keyframes duckFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+.duck-bob {
+  animation: duckFloat 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .duck-bob {
+    animation: none;
+  }
+  .flashcard-card {
+    transition: none;
+  }
+}
+
+/* =========================================================================
+   Yukkuri Blue Theme Overrides (data-theme="blue")
+   Maps warm Marigold (#FFD21E) / Amber surfaces to Cobalt Blue (#2563EB)
+   while preserving crisp contrast on both white cards and dark/blue buttons.
+   ========================================================================= */
+[data-theme="blue"] body,
+[data-theme="blue"] .bg-\[\#FAF9F5\] {
+  background-color: #F4F7FF !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFF7D6\] {
+  background-color: #DBEAFE !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFFBEB\],
+[data-theme="blue"] .bg-amber-50,
+[data-theme="blue"] .bg-amber-50\/80 {
+  background-color: #EFF6FF !important;
+}
+
+[data-theme="blue"] .bg-amber-100 {
+  background-color: #DBEAFE !important;
+}
+
+[data-theme="blue"] .bg-amber-200 {
+  background-color: #93C5FD !important;
+}
+
+[data-theme="blue"] .border-\[\#FFD21E\] {
+  border-color: #2563EB !important;
+}
+
+[data-theme="blue"] .border-amber-200,
+[data-theme="blue"] .border-amber-300,
+[data-theme="blue"] .border-amber-300\/80 {
+  border-color: #93C5FD !important;
+}
+
+[data-theme="blue"] .text-amber-500,
+[data-theme="blue"] .text-amber-600 {
+  color: #2563EB !important;
+}
+
+[data-theme="blue"] .text-amber-700,
+[data-theme="blue"] .text-amber-800 {
+  color: #1D4ED8 !important;
+}
+
+[data-theme="blue"] .text-amber-900 {
+  color: #1E3A8A !important;
+}
+
+[data-theme="blue"] .fill-\[\#FFD21E\] {
+  fill: #2563EB !important;
+}
+
+[data-theme="blue"] .text-\[\#FFD21E\] {
+  color: #2563EB !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] {
+  background-color: #2563EB !important;
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] .text-zinc-950,
+[data-theme="blue"] .bg-\[\#FFD21E\] .text-zinc-900,
+[data-theme="blue"] .bg-\[\#FFD21E\] .text-zinc-800,
+[data-theme="blue"] .bg-\[\#FFD21E\] .text-zinc-800\/90,
+[data-theme="blue"] .bg-\[\#FFD21E\] .text-zinc-800\/80,
+[data-theme="blue"] .bg-\[\#FFD21E\] .text-amber-800 {
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] .text-zinc-500 {
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] .fill-zinc-950,
+[data-theme="blue"] .bg-\[\#FFD21E\] .fill-zinc-900 {
+  fill: #FFFFFF !important;
+}
+
+/* Keep solid white cards inside blue curved headers dark & crisp */
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/90 {
+  background-color: #FFFFFF !important;
+  color: #09090B !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white .text-zinc-950,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white .text-zinc-900,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white .text-zinc-800,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/90 .text-zinc-950,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/90 .text-zinc-900 {
+  color: #09090B !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white .text-zinc-500,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/90 .text-zinc-500 {
+  color: #71717A !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/45,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/50 {
+  background-color: rgba(255, 255, 255, 0.2) !important;
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/45:hover,
+[data-theme="blue"] .bg-\[\#FFD21E\] .bg-white\/50:hover {
+  background-color: rgba(255, 255, 255, 0.32) !important;
+}
+
+[data-theme="blue"] .hover\:bg-amber-400:hover,
+[data-theme="blue"] .hover\:bg-\[\#FFD21E\]:hover {
+  background-color: #1D4ED8 !important;
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .hover\:bg-amber-50:hover,
+[data-theme="blue"] .hover\:bg-amber-100:hover {
+  background-color: #DBEAFE !important;
+}
+
+[data-theme="blue"] .from-\[\#FFD21E\] {
+  --tw-gradient-from: #2563EB !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to, rgb(37 99 235 / 0)) !important;
+}
+
+[data-theme="blue"] .to-amber-400 {
+  --tw-gradient-to: #1D4ED8 !important;
+}
+
+[data-theme="blue"] .bg-gradient-to-br.from-\[\#FFD21E\] {
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .bg-gradient-to-br.from-\[\#FFD21E\] .text-zinc-950,
+[data-theme="blue"] .bg-gradient-to-br.from-\[\#FFD21E\] .text-zinc-900\/85 {
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .bg-gradient-to-br.from-\[\#FFD21E\] .bg-white\/75 {
+  background-color: rgba(255, 255, 255, 0.2) !important;
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .bg-gradient-to-br.from-\[\#FFD21E\] .bg-white\/75 .text-amber-600 {
+  color: #FFFFFF !important;
+}
+
+[data-theme="blue"] .bg-zinc-900 .text-\[\#FFD21E\] {
+  color: #60A5FA !important;
+}
+
+@keyframes splashFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes splashBarFill {
+  from {
+    width: 10%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+.splash-enter {
+  animation: splashFadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.splash-progress {
+  animation: splashBarFill 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+

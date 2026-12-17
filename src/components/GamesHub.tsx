@@ -1,0 +1,441 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, Gamepad2, Sparkles } from 'lucide-react';
+import type { JlptLevel } from '../types/lms';
+import { KanjiFlashcards } from './KanjiFlashcards';
+import { KanjiDuckHunt } from './KanjiDuckHunt';
+import { LetterTracing } from './LetterTracing';
+
+export type GameKind = 'hub' | 'flashcards' | 'duckhunt' | 'tracing';
+
+interface GamesHubProps {
+  highScore: number;
+  masteredKanji: string[];
+  initialGame?: GameKind;
+  onSaveHighScore: (score: number) => void;
+  onToggleMastered: (kanji: string, level: JlptLevel) => void;
+  onLogStudyMinutes: (mins: number) => void;
+  layoutMode?: 'mobile' | 'desktop';
+}
+
+const FlashcardsGameIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <rect
+      x="18"
+      y="14"
+      width="44"
+      height="54"
+      rx="10"
+      transform="rotate(-8 40 41)"
+      fill="#F59E0B"
+      stroke="#18181B"
+      strokeWidth="2.5"
+    />
+    <rect
+      x="20"
+      y="12"
+      width="44"
+      height="54"
+      rx="10"
+      transform="rotate(5 42 39)"
+      fill="#FFFFFF"
+      stroke="#18181B"
+      strokeWidth="2.5"
+    />
+    <text
+      x="42"
+      y="43"
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize="24"
+      fontWeight="800"
+      fill="#18181B"
+    >
+      漢
+    </text>
+    <circle cx="57" cy="19" r="6" fill="#FFD21E" stroke="#18181B" strokeWidth="2" />
+  </svg>
+);
+
+const DuckHuntGameIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <circle cx="40" cy="40" r="30" fill="#BAE6FD" stroke="#18181B" strokeWidth="2.5" />
+    <ellipse cx="35" cy="46" rx="16" ry="10" fill="#F59E0B" stroke="#18181B" strokeWidth="2.5" />
+    <circle cx="47" cy="34" r="8" fill="#FFD21E" stroke="#18181B" strokeWidth="2.5" />
+    <polygon points="54,32 64,35 54,38" fill="#EA580C" stroke="#18181B" strokeWidth="2" />
+    <circle cx="49" cy="32.5" r="1.8" fill="#18181B" />
+    {/* Target Crosshair Accent */}
+    <circle cx="24" cy="24" r="8" fill="none" stroke="#DC2626" strokeWidth="2.2" />
+    <line x1="24" y1="13" x2="24" y2="35" stroke="#DC2626" strokeWidth="2" />
+    <line x1="13" y1="24" x2="35" y2="24" stroke="#DC2626" strokeWidth="2" />
+  </svg>
+);
+
+const TracingGameIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <rect x="12" y="14" width="52" height="52" rx="12" fill="#FFFFFF" stroke="#18181B" strokeWidth="2.5" />
+    <line x1="38" y1="16" x2="38" y2="64" stroke="#E4E4E7" strokeWidth="1.5" strokeDasharray="3 3" />
+    <line x1="14" y1="40" x2="62" y2="40" stroke="#E4E4E7" strokeWidth="1.5" strokeDasharray="3 3" />
+    <text
+      x="38"
+      y="43"
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize="26"
+      fontWeight="800"
+      fill="#18181B"
+    >
+      あ
+    </text>
+    {/* Brush Tip */}
+    <path d="M52 24 L67 9 L72 14 L57 29 Z" fill="#FFD21E" stroke="#18181B" strokeWidth="2" />
+    <circle cx="51" cy="27" r="4" fill="#22C55E" stroke="#14532D" strokeWidth="1.5" />
+  </svg>
+);
+
+const BannerTrophyIllustration: React.FC = () => (
+  <svg viewBox="0 0 112 112" className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 drop-shadow-sm select-none" aria-label="Trophy">
+    <defs>
+      <linearGradient id="trophyGoldBody" x1="25" y1="18" x2="86" y2="80" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FFF7AE" />
+        <stop offset="38%" stopColor="#FFD21E" />
+        <stop offset="80%" stopColor="#F59E0B" />
+        <stop offset="100%" stopColor="#D97706" />
+      </linearGradient>
+      <linearGradient id="trophyPedestal" x1="36" y1="78" x2="76" y2="98" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FBBF24" />
+        <stop offset="100%" stopColor="#B45309" />
+      </linearGradient>
+    </defs>
+
+    {/* Ground Shadow */}
+    <ellipse cx="56" cy="98" rx="26" ry="5" fill="#78350F" opacity="0.22" />
+
+    {/* Left & Right Curved Trophy Handles */}
+    <path
+      d="M34 30 C18 30 16 54 36 58"
+      fill="none"
+      stroke="#F59E0B"
+      strokeWidth="6.5"
+      strokeLinecap="round"
+    />
+    <path
+      d="M34 30 C18 30 16 54 36 58"
+      fill="none"
+      stroke="#78350F"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+    />
+    <path
+      d="M78 30 C94 30 96 54 76 58"
+      fill="none"
+      stroke="#F59E0B"
+      strokeWidth="6.5"
+      strokeLinecap="round"
+    />
+    <path
+      d="M78 30 C94 30 96 54 76 58"
+      fill="none"
+      stroke="#78350F"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+    />
+
+    {/* Cup Stem */}
+    <path
+      d="M50 67 H62 L65 82 H47 Z"
+      fill="url(#trophyPedestal)"
+      stroke="#78350F"
+      strokeWidth="2.2"
+      strokeLinejoin="round"
+    />
+
+    {/* Cup Pedestal Base */}
+    <rect
+      x="38"
+      y="81"
+      width="36"
+      height="8"
+      rx="3.5"
+      fill="#F59E0B"
+      stroke="#78350F"
+      strokeWidth="2.2"
+    />
+    <rect
+      x="33"
+      y="88"
+      width="46"
+      height="9"
+      rx="4.5"
+      fill="url(#trophyPedestal)"
+      stroke="#78350F"
+      strokeWidth="2.2"
+    />
+
+    {/* Cup Body */}
+    <path
+      d="M31 22 H81 L77 50 C75 63 67 70 56 70 C45 70 37 63 35 50 Z"
+      fill="url(#trophyGoldBody)"
+      stroke="#78350F"
+      strokeWidth="2.4"
+      strokeLinejoin="round"
+    />
+    {/* Cup Top Rim */}
+    <rect
+      x="28"
+      y="18"
+      width="56"
+      height="8"
+      rx="4"
+      fill="#FEF08A"
+      stroke="#78350F"
+      strokeWidth="2.2"
+    />
+    {/* Glossy Cup Highlight */}
+    <path
+      d="M37 30 C37 42 40 52 44 58"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeWidth="3"
+      strokeLinecap="round"
+      opacity="0.7"
+    />
+
+    {/* Raised Center Star Emblem on Cup */}
+    <polygon
+      points="56,34 59.4,41 67,42.1 61.5,47.4 62.8,55 56,51.4 49.2,55 50.5,47.4 45,42.1 52.6,41"
+      fill="#FFFBEB"
+      stroke="#92400E"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+
+    {/* Floating 5-Pointed Stars & Sparkles / Sprinkles */}
+    <polygon
+      points="20,76 22.2,80.6 27.2,81.3 23.6,84.8 24.4,89.8 20,87.4 15.6,89.8 16.4,84.8 12.8,81.3 17.8,80.6"
+      fill="#FEF08A"
+      stroke="#92400E"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+    />
+    <polygon
+      points="92,72 94,76 98.4,76.6 95.2,79.7 96,84 92,82 88,84 88.8,79.7 85.6,76.6 90,76"
+      fill="#FEF08A"
+      stroke="#92400E"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+    />
+
+    {/* 4-Point Sparkles */}
+    <path
+      d="M20 18 L21.8 23.2 L27 25 L21.8 26.8 L20 32 L18.2 26.8 L13 25 L18.2 23.2 Z"
+      fill="#FFFFFF"
+      stroke="#92400E"
+      strokeWidth="1.1"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M93 20 L94.4 24.1 L98.5 25.5 L94.4 26.9 L93 31 L91.6 26.9 L87.5 25.5 L91.6 24.1 Z"
+      fill="#FFFFFF"
+      stroke="#92400E"
+      strokeWidth="1.1"
+      strokeLinejoin="round"
+    />
+
+    {/* Confetti Sprinkles */}
+    <rect x="14" y="45" width="7" height="3.2" rx="1.6" transform="rotate(-28 17.5 46.6)" fill="#FFFFFF" stroke="#92400E" strokeWidth="1" />
+    <rect x="92" y="48" width="7" height="3.2" rx="1.6" transform="rotate(24 95.5 49.6)" fill="#FB7185" stroke="#881337" strokeWidth="1" />
+    <rect x="26" y="64" width="6" height="3" rx="1.5" transform="rotate(35 29 65.5)" fill="#38BDF8" stroke="#0C4A6E" strokeWidth="1" />
+    <rect x="83" y="62" width="6" height="3" rx="1.5" transform="rotate(-32 86 63.5)" fill="#4ADE80" stroke="#14532D" strokeWidth="1" />
+    <circle cx="40" cy="11" r="2.6" fill="#FFFFFF" stroke="#92400E" strokeWidth="1" />
+    <circle cx="77" cy="12" r="2.2" fill="#FEF08A" stroke="#92400E" strokeWidth="1" />
+    <circle cx="15" cy="62" r="2" fill="#FFFFFF" />
+    <circle cx="98" cy="38" r="2.2" fill="#FEF08A" />
+  </svg>
+);
+
+export const GamesHub: React.FC<GamesHubProps> = ({
+  highScore,
+  masteredKanji,
+  initialGame = 'hub',
+  onSaveHighScore,
+  onToggleMastered,
+  onLogStudyMinutes,
+  layoutMode = 'desktop',
+}) => {
+  const isMobile = layoutMode === 'mobile';
+  const [activeGame, setActiveGame] = useState<GameKind>(initialGame);
+
+  useEffect(() => {
+    setActiveGame(initialGame);
+  }, [initialGame]);
+
+  if (activeGame !== 'hub') {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveGame('hub')}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Games</span>
+          </button>
+
+          <div className="flex gap-1.5">
+            {(
+              [
+                { id: 'flashcards', label: 'Flashcards' },
+                { id: 'duckhunt', label: 'Duck Hunt' },
+                { id: 'tracing', label: 'Tracing' },
+              ] as const
+            ).map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setActiveGame(g.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                  activeGame === g.id
+                    ? 'bg-[#FFD21E] text-zinc-950'
+                    : 'bg-white border border-zinc-200 text-zinc-600'
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeGame === 'flashcards' && (
+          <KanjiFlashcards
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMastered}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+          />
+        )}
+        {activeGame === 'duckhunt' && (
+          <KanjiDuckHunt
+            highScore={highScore}
+            onSaveHighScore={onSaveHighScore}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+          />
+        )}
+        {activeGame === 'tracing' && (
+          <LetterTracing
+            layoutMode={layoutMode}
+            onLogStudyMinutes={onLogStudyMinutes}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5 pb-6">
+      {/* Daily Challenge Banner (Inspired by Game Hub Reference) */}
+      <div className="rounded-3xl bg-gradient-to-br from-[#FFD21E] to-amber-400 p-5 sm:p-6 border border-amber-300 shadow-xs flex items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/75 text-zinc-950 text-[11px] font-extrabold">
+            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+            <span>Interactive Arcade</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-zinc-950 tracking-tight">
+            Japanese Games
+          </h1>
+          <p className="text-xs sm:text-sm text-zinc-900/85 max-w-md">
+            Master Kun/On readings, shoot matching Kanji ducks, or earn 3 stars tracing official Japanese strokes.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveGame('duckhunt')}
+            className="mt-1 px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            <span>Quick Play Duck Hunt</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-center shrink-0">
+          <BannerTrophyIllustration />
+        </div>
+      </div>
+
+      {/* Category Game Tiles Grid (2x2 playful cards on mobile, 3-col on desktop) */}
+      <div className="space-y-3">
+        <h2 className="text-sm font-extrabold text-zinc-900">Choose a Game</h2>
+
+        <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-3'} gap-3.5`}>
+          {/* Card 1: Kanji Flashcards */}
+          <button
+            type="button"
+            onClick={() => setActiveGame('flashcards')}
+            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            <div className="w-full h-24 rounded-2xl bg-amber-50 flex items-center justify-center">
+              <FlashcardsGameIcon />
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Kanji Flashcards
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Kun/On, Romaji & Jukugo cards
+              </div>
+              <div className="text-[11px] font-bold text-amber-700 mt-2 tabular-nums">
+                {masteredKanji.length} mastered →
+              </div>
+            </div>
+          </button>
+
+          {/* Card 2: Kanji Duck Hunt */}
+          <button
+            type="button"
+            onClick={() => setActiveGame('duckhunt')}
+            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            <div className="w-full h-24 rounded-2xl bg-sky-50 flex items-center justify-center">
+              <DuckHuntGameIcon />
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Kanji Duck Hunt
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Shoot the asked Kanji duck
+              </div>
+              <div className="text-[11px] font-bold text-sky-700 mt-2 tabular-nums">
+                Best: {highScore} pts →
+              </div>
+            </div>
+          </button>
+
+          {/* Card 3: Official Stroke Tracing */}
+          <button
+            type="button"
+            onClick={() => setActiveGame('tracing')}
+            className={`text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98] ${
+              isMobile ? 'col-span-2' : ''
+            }`}
+          >
+            <div className="w-full h-24 rounded-2xl bg-emerald-50 flex items-center justify-center">
+              <TracingGameIcon />
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Stroke Order Tracing
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Hiragana, Katakana & Kanji step-by-step tracing
+              </div>
+              <div className="text-[11px] font-bold text-emerald-700 mt-2">
+                3-Star Practice →
+              </div>
+            </div>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

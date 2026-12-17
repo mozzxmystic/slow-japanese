@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -6,6 +6,7 @@ import {
   Search,
   Sparkles,
   Volume2,
+  X,
 } from 'lucide-react';
 import {
   HIRAGANA_DAKUTEN_ROWS,
@@ -64,6 +65,17 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
   const [kanjiError, setKanjiError] = useState('');
   const [selectedKanji, setSelectedKanji] = useState<KanjiEntry | null>(null);
   const [kanjiDetailLoading, setKanjiDetailLoading] = useState(false);
+  const [popoverCoords, setPopoverCoords] = useState<{
+    left: number;
+    width: number;
+    placement: 'above' | 'below';
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+    arrowLeft: number;
+  } | null>(null);
+  const kanjiAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const kanjiPopoverRef = useRef<HTMLDivElement | null>(null);
 
   // Tracing char target
   const [traceChar, setTraceChar] = useState<string>('あ');
@@ -101,13 +113,9 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
       .then((res) => {
         if (!active) return;
         setKanjiList(res.items);
-        if (res.items.length) {
-          setSelectedKanji((prev) =>
-            prev && res.items.some((k) => k.kanji === prev.kanji) ? prev : res.items[0]
-          );
-        } else {
-          setSelectedKanji(null);
-        }
+        setSelectedKanji((prev) =>
+          prev && res.items.some((k) => k.kanji === prev.kanji) ? prev : null
+        );
       })
       .catch((err) => {
         if (!active) return;
@@ -121,8 +129,85 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
     };
   }, [subTab, kanjiLevel]);
 
+  const computePopoverCoords = (btn: HTMLElement) => {
+    const rect = btn.getBoundingClientRect();
+    const width = Math.min(400, window.innerWidth - 24);
+    const tileCenterX = rect.left + rect.width / 2;
+    const left = Math.max(12, Math.min(tileCenterX - width / 2, window.innerWidth - width - 12));
+    const arrowLeft = Math.max(22, Math.min(tileCenterX - left, width - 22));
+    const spaceBelow = window.innerHeight - rect.bottom - 14;
+    const spaceAbove = rect.top - 14;
+    const preferBelow = spaceBelow >= 360 || spaceBelow >= spaceAbove;
+    if (preferBelow) {
+      return {
+        left,
+        width,
+        placement: 'below' as const,
+        top: rect.bottom + 10,
+        maxHeight: Math.min(460, Math.max(220, spaceBelow)),
+        arrowLeft,
+      };
+    }
+    return {
+      left,
+      width,
+      placement: 'above' as const,
+      bottom: window.innerHeight - rect.top + 10,
+      maxHeight: Math.min(460, Math.max(220, spaceAbove)),
+      arrowLeft,
+    };
+  };
+
+  useEffect(() => {
+    if (!selectedKanji || isMobile) return;
+
+    const handlePositionUpdate = () => {
+      if (!kanjiAnchorRef.current || !document.body.contains(kanjiAnchorRef.current)) {
+        setSelectedKanji(null);
+        return;
+      }
+      const rect = kanjiAnchorRef.current.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        setSelectedKanji(null);
+        return;
+      }
+      setPopoverCoords(computePopoverCoords(kanjiAnchorRef.current));
+    };
+
+    const handleMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (kanjiPopoverRef.current?.contains(target)) return;
+      if (target.closest('[data-kanji-tile="true"]')) return;
+      setSelectedKanji(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedKanji(null);
+    };
+
+    window.addEventListener('scroll', handlePositionUpdate, true);
+    window.addEventListener('resize', handlePositionUpdate);
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('scroll', handlePositionUpdate, true);
+      window.removeEventListener('resize', handlePositionUpdate);
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedKanji, isMobile]);
+
   // Enrich selected Kanji live with KanjiAPI.dev readings + Jukugo
-  const handleSelectKanji = async (entry: KanjiEntry) => {
+  const handleSelectKanji = async (entry: KanjiEntry, anchorEl: HTMLButtonElement) => {
+    if (selectedKanji?.kanji === entry.kanji) {
+      setSelectedKanji(null);
+      return;
+    }
+    kanjiAnchorRef.current = anchorEl;
+    if (!isMobile) {
+      setPopoverCoords(computePopoverCoords(anchorEl));
+    }
     setSelectedKanji(entry);
     speakJapanese(entry.kunReadings[0]?.kana.replace(/[.-]/g, '') || entry.onReadings[0]?.kana || entry.kanji);
     setKanjiDetailLoading(true);
@@ -417,9 +502,205 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
     );
   };
 
-  const renderKanjiLibrary = () => {
-    const isMastered = selectedKanji ? masteredKanji.includes(selectedKanji.kanji) : false;
+  const renderKanjiDetailBody = (kanji: KanjiEntry) => {
+    const isMastered = masteredKanji.includes(kanji.kanji);
+    return (
+      <div className="space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-14 h-14 rounded-2xl bg-[#FFF7D6] border border-amber-300 flex items-center justify-center jp-font text-3xl font-extrabold text-zinc-950 shrink-0">
+              {kanji.kanji}
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-zinc-400">
+                JLPT {kanji.level} · {kanji.strokes} strokes
+              </div>
+              <div className="text-sm sm:text-base font-extrabold text-zinc-950 leading-snug">
+                {kanji.meanings.slice(0, 4).join(', ')}
+              </div>
+            </div>
+          </div>
 
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                speakJapanese(
+                  kanji.kunReadings[0]?.kana.replace(/[.-]/g, '') ||
+                    kanji.onReadings[0]?.kana ||
+                    kanji.kanji
+                )
+              }
+              title="Hear reading"
+              className="w-9 h-9 rounded-full bg-[#FFD21E] text-zinc-950 flex items-center justify-center shrink-0"
+            >
+              <Volume2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedKanji(null)}
+              title="Close detail"
+              className="w-9 h-9 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-2xl bg-[#FAF9F5] p-3 border border-zinc-200/80">
+            <div className="text-[10px] font-extrabold text-zinc-500 uppercase">Kun'yomi</div>
+            <div className="mt-1 space-y-0.5 text-xs">
+              {kanji.kunReadings.length ? (
+                kanji.kunReadings.slice(0, 4).map((r, idx) => (
+                  <div key={idx} className="font-bold text-zinc-900">
+                    <span className="jp-font">{r.kana}</span>{' '}
+                    <span className="text-amber-700 font-semibold">({r.romaji})</span>
+                  </div>
+                ))
+              ) : (
+                <span className="text-zinc-400">—</span>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[#FAF9F5] p-3 border border-zinc-200/80">
+            <div className="text-[10px] font-extrabold text-zinc-500 uppercase">On'yomi</div>
+            <div className="mt-1 space-y-0.5 text-xs">
+              {kanji.onReadings.length ? (
+                kanji.onReadings.slice(0, 4).map((r, idx) => (
+                  <div key={idx} className="font-bold text-zinc-900">
+                    <span className="jp-font">{r.kana}</span>{' '}
+                    <span className="text-amber-700 font-semibold">({r.romaji})</span>
+                  </div>
+                ))
+              ) : (
+                <span className="text-zinc-400">—</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Jukugo Compounds */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-bold text-zinc-500">
+            <span>Jukugo Compounds</span>
+            {kanjiDetailLoading && <span>Loading KanjiAPI.dev...</span>}
+          </div>
+          {kanji.jukugo && kanji.jukugo.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {kanji.jukugo.slice(0, 4).map((j, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => speakJapanese(j.reading || j.word)}
+                  className="text-left rounded-xl bg-[#FAF9F5] hover:bg-amber-50 border border-zinc-200 px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="jp-font text-xs font-bold text-zinc-950 truncate">
+                      {j.word}{' '}
+                      <span className="font-sans text-[11px] text-amber-700">
+                        {j.reading} [{j.romaji}]
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">{j.meaning}</div>
+                  </div>
+                  <Volume2 className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-zinc-500">
+              {kanji.words.slice(0, 6).join(' · ') || 'No compounds listed.'}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              const target = kanji.kanji;
+              setSelectedKanji(null);
+              jumpToTracing(target);
+            }}
+            className="flex-1 min-h-[40px] px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+          >
+            <PenTool className="w-3.5 h-3.5" />
+            <span>Practice Stroke Order</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleMastered(kanji.kanji, kanji.level)}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
+              isMastered
+                ? 'bg-emerald-600 text-white'
+                : 'bg-[#FFD21E] text-zinc-950'
+            }`}
+          >
+            {isMastered && <Check className="w-3.5 h-3.5" />}
+            <span>{isMastered ? 'Learned' : 'Mark Learned'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderKanjiOverlay = () => {
+    if (!selectedKanji) return null;
+
+    if (isMobile) {
+      return (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-zinc-950/35 backdrop-blur-[1px]"
+          onClick={() => setSelectedKanji(null)}
+        >
+          <div
+            ref={kanjiPopoverRef}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-t-3xl border-t-2 border-[#FFD21E] p-4 pb-7 shadow-2xl max-h-[82vh] overflow-y-auto"
+          >
+            <div className="w-10 h-1 rounded-full bg-zinc-300 mx-auto mb-3" />
+            {renderKanjiDetailBody(selectedKanji)}
+          </div>
+        </div>
+      );
+    }
+
+    if (!popoverCoords) return null;
+
+    return (
+      <div
+        ref={kanjiPopoverRef}
+        style={{
+          position: 'fixed',
+          left: popoverCoords.left,
+          width: popoverCoords.width,
+          top: popoverCoords.top,
+          bottom: popoverCoords.bottom,
+          zIndex: 70,
+        }}
+        className="bg-white rounded-2xl border-2 border-[#FFD21E] shadow-2xl p-4"
+      >
+        <div
+          style={{ left: popoverCoords.arrowLeft }}
+          className={`absolute -translate-x-1/2 w-3.5 h-3.5 rotate-45 bg-white border-[#FFD21E] ${
+            popoverCoords.placement === 'below'
+              ? '-top-[8px] border-t-2 border-l-2'
+              : '-bottom-[8px] border-b-2 border-r-2'
+          }`}
+        />
+        <div
+          style={{ maxHeight: popoverCoords.maxHeight }}
+          className="overflow-y-auto pr-0.5"
+        >
+          {renderKanjiDetailBody(selectedKanji)}
+        </div>
+      </div>
+    );
+  };
+
+  const renderKanjiLibrary = () => {
     return (
       <div className="space-y-4">
         {/* Level Filter & Search */}
@@ -430,7 +711,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
                 Kanji Library (N5–N1)
               </h2>
               <p className="text-[11px] text-zinc-500">
-                OpenJLPT + KanjiAPI.dev · Tap any Kanji to study readings, Jukugo & stroke order
+                OpenJLPT + KanjiAPI.dev · Tap any Kanji to preview readings, Jukugo & stroke order right beside it
               </p>
             </div>
             <span className="text-xs font-bold text-amber-700 tabular-nums">
@@ -466,133 +747,6 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
           </div>
         </div>
 
-        {/* Selected Kanji Inspector Card */}
-        {selectedKanji && (
-          <div className="bg-white rounded-3xl p-4 sm:p-5 border-2 border-[#FFD21E] space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-16 h-16 rounded-2xl bg-[#FFF7D6] border border-amber-300 flex items-center justify-center jp-font text-4xl font-extrabold text-zinc-950 shrink-0">
-                  {selectedKanji.kanji}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] font-bold text-zinc-400">
-                    JLPT {selectedKanji.level} · {selectedKanji.strokes} strokes
-                  </div>
-                  <div className="text-base font-extrabold text-zinc-950 leading-snug">
-                    {selectedKanji.meanings.slice(0, 4).join(', ')}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  speakJapanese(
-                    selectedKanji.kunReadings[0]?.kana.replace(/[.-]/g, '') ||
-                      selectedKanji.onReadings[0]?.kana ||
-                      selectedKanji.kanji
-                  )
-                }
-                className="w-10 h-10 rounded-full bg-[#FFD21E] text-zinc-950 flex items-center justify-center shrink-0"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className={`grid ${isMobile ? 'grid-cols-1' : 'grid-cols-2'} gap-2.5`}>
-              <div className="rounded-2xl bg-[#FAF9F5] p-3 border border-zinc-200/80">
-                <div className="text-[10px] font-extrabold text-zinc-500 uppercase">Kun'yomi</div>
-                <div className="mt-1 space-y-0.5 text-xs">
-                  {selectedKanji.kunReadings.length ? (
-                    selectedKanji.kunReadings.slice(0, 4).map((r, idx) => (
-                      <div key={idx} className="font-bold text-zinc-900">
-                        <span className="jp-font">{r.kana}</span>{' '}
-                        <span className="text-amber-700 font-semibold">({r.romaji})</span>
-                      </div>
-                    ))
-                  ) : (
-                    <span className="text-zinc-400">—</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-[#FAF9F5] p-3 border border-zinc-200/80">
-                <div className="text-[10px] font-extrabold text-zinc-500 uppercase">On'yomi</div>
-                <div className="mt-1 space-y-0.5 text-xs">
-                  {selectedKanji.onReadings.length ? (
-                    selectedKanji.onReadings.slice(0, 4).map((r, idx) => (
-                      <div key={idx} className="font-bold text-zinc-900">
-                        <span className="jp-font">{r.kana}</span>{' '}
-                        <span className="text-amber-700 font-semibold">({r.romaji})</span>
-                      </div>
-                    ))
-                  ) : (
-                    <span className="text-zinc-400">—</span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Jukugo Compounds */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-bold text-zinc-500">
-                <span>Jukugo Compounds</span>
-                {kanjiDetailLoading && <span>Loading KanjiAPI.dev...</span>}
-              </div>
-              {selectedKanji.jukugo && selectedKanji.jukugo.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {selectedKanji.jukugo.slice(0, 4).map((j, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => speakJapanese(j.reading || j.word)}
-                      className="text-left rounded-xl bg-zinc-50 hover:bg-amber-50 border border-zinc-200 px-3 py-2 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="jp-font text-xs font-bold text-zinc-950 truncate">
-                          {j.word}{' '}
-                          <span className="font-sans text-[11px] text-amber-700">
-                            {j.reading} [{j.romaji}]
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-zinc-500 truncate">{j.meaning}</div>
-                      </div>
-                      <Volume2 className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-xs text-zinc-500">
-                  {selectedKanji.words.slice(0, 6).join(' · ') || 'No compounds listed.'}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => jumpToTracing(selectedKanji.kanji)}
-                className="flex-1 min-h-[40px] px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-              >
-                <PenTool className="w-3.5 h-3.5" />
-                <span>Practice Stroke Order</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleMastered(selectedKanji.kanji, selectedKanji.level)}
-                className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
-                  isMastered
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-[#FFD21E] text-zinc-950'
-                }`}
-              >
-                {isMastered && <Check className="w-3.5 h-3.5" />}
-                <span>{isMastered ? 'Learned' : 'Mark Learned'}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Kanji Grid */}
         <div className="bg-white rounded-3xl p-4 border border-zinc-200">
           {kanjiLoading ? (
@@ -601,6 +755,10 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
             </div>
           ) : kanjiError ? (
             <div className="py-6 text-center text-xs text-rose-600">{kanjiError}</div>
+          ) : filteredKanji.length === 0 ? (
+            <div className="py-8 text-center text-xs text-zinc-500">
+              No matching Kanji found in JLPT {kanjiLevel}.
+            </div>
           ) : (
             <div className={`grid ${isMobile ? 'grid-cols-5' : 'grid-cols-8'} gap-2`}>
               {filteredKanji.map((k) => {
@@ -610,10 +768,11 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
                   <button
                     key={k.kanji}
                     type="button"
-                    onClick={() => void handleSelectKanji(k)}
+                    data-kanji-tile="true"
+                    onClick={(e) => void handleSelectKanji(k, e.currentTarget)}
                     className={`rounded-2xl py-2.5 px-1 border text-center relative transition-colors ${
                       active
-                        ? 'bg-[#FFD21E] border-zinc-950'
+                        ? 'bg-[#FFD21E] border-zinc-950 ring-2 ring-zinc-950/15'
                         : 'bg-[#FAF9F5] border-zinc-200 hover:border-zinc-900'
                     }`}
                   >
@@ -630,6 +789,8 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
             </div>
           )}
         </div>
+
+        {renderKanjiOverlay()}
       </div>
     );
   };

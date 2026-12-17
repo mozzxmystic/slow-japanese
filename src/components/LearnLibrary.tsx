@@ -652,15 +652,14 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
     if (isMobile) {
       return (
         <div
-          className="fixed inset-0 z-[70] flex items-end justify-center bg-zinc-950/35 backdrop-blur-[1px]"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-5 bg-zinc-950/35 backdrop-blur-[2px]"
           onClick={() => setSelectedKanji(null)}
         >
           <div
             ref={kanjiPopoverRef}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white rounded-t-3xl border-t-2 border-[#FFD21E] p-4 pb-7 shadow-2xl max-h-[82vh] overflow-y-auto"
+            className="w-full max-w-sm bg-white rounded-2xl border-2 border-[#FFD21E] p-4 shadow-2xl max-h-[78vh] overflow-y-auto"
           >
-            <div className="w-10 h-1 rounded-full bg-zinc-300 mx-auto mb-3" />
             {renderKanjiDetailBody(selectedKanji)}
           </div>
         </div>

@@ -272,18 +272,25 @@ async function startServer() {
     }
   });
 
-  // 3. OpenJLPT Vocabulary Search / Browse
+  // 3. OpenJLPT Vocabulary Search / Browse (supports ALL or N5–N1 + pagination)
   app.get('/api/opensource/vocab', async (req, res) => {
     try {
-      const lv = normalizeLevel(String(req.query.level || 'N5'));
-      const slug = (lv === 'ALL' ? 'N5' : lv).toLowerCase();
+      const requested = normalizeLevel(String(req.query.level || 'N5'));
+      const targetLevels: JlptLevel[] = requested === 'ALL' ? [...LEVELS] : [requested];
       const q = String(req.query.q || '').trim().toLowerCase();
+      const offset = Math.max(0, Number(req.query.offset) || 0);
       const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 60));
 
-      const vocab = await fetchJsonCached<any[]>(`openjlpt:vocab:${slug}`, [
-        `https://cdn.jsdelivr.net/gh/evanclan/OpenJLPT@main/data/json/vocab/${slug}.json`,
-        `https://raw.githubusercontent.com/evanclan/OpenJLPT/main/data/json/vocab/${slug}.json`,
-      ]);
+      const lists = await Promise.all(
+        targetLevels.map((lv) => {
+          const slug = lv.toLowerCase();
+          return fetchJsonCached<any[]>(`openjlpt:vocab:${slug}`, [
+            `https://cdn.jsdelivr.net/gh/evanclan/OpenJLPT@main/data/json/vocab/${slug}.json`,
+            `https://raw.githubusercontent.com/evanclan/OpenJLPT/main/data/json/vocab/${slug}.json`,
+          ]);
+        })
+      );
+      const vocab = lists.flat();
 
       const filtered = q
         ? vocab.filter(
@@ -291,13 +298,168 @@ async function startServer() {
               v.word?.toLowerCase().includes(q) ||
               v.reading?.includes(q) ||
               v.romaji?.toLowerCase().includes(q) ||
+              v.other_forms?.some((f: string) => f.toLowerCase().includes(q)) ||
               v.meanings?.some((m: string) => m.toLowerCase().includes(q))
           )
         : vocab;
 
-      res.json({ total: filtered.length, items: filtered.slice(0, limit) });
+      res.json({ total: filtered.length, items: filtered.slice(offset, offset + limit) });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Vocab fetch failed' });
+    }
+  });
+
+  // 3b. OpenJLPT Grammar Library Search / Browse (ALL or N5–N1)
+  app.get('/api/opensource/grammar', async (req, res) => {
+    try {
+      const requested = normalizeLevel(String(req.query.level || 'ALL'));
+      const targetLevels: JlptLevel[] = requested === 'ALL' ? [...LEVELS] : [requested];
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 50));
+
+      const lists = await Promise.all(
+        targetLevels.map((lv) => {
+          const slug = lv.toLowerCase();
+          return fetchJsonCached<any[]>(`openjlpt:grammar:${slug}`, [
+            `https://cdn.jsdelivr.net/gh/evanclan/OpenJLPT@main/data/json/grammar/${slug}.json`,
+            `https://raw.githubusercontent.com/evanclan/OpenJLPT/main/data/json/grammar/${slug}.json`,
+          ]);
+        })
+      );
+      const grammar = lists.flat();
+
+      const filtered = q
+        ? grammar.filter(
+            (g) =>
+              g.pattern?.toLowerCase().includes(q) ||
+              g.romaji?.toLowerCase().includes(q) ||
+              kanaToRomaji(g.pattern || '').toLowerCase().includes(q) ||
+              g.meaning?.toLowerCase().includes(q) ||
+              g.formation?.toLowerCase().includes(q) ||
+              g.notes?.toLowerCase().includes(q)
+          )
+        : grammar;
+
+      res.json({ total: filtered.length, items: filtered.slice(offset, offset + limit) });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Grammar fetch failed' });
+    }
+  });
+
+  // 3c. KanjiAPI.dev Live Jukugo Compound Dictionary Lookup by Kanji / Compound Phrase
+  app.get('/api/opensource/jukugo', async (req, res) => {
+    try {
+      const rawQ = String(req.query.q || '').trim();
+      const kanjiMatches = rawQ.match(/[\u4e00-\u9faf\u3400-\u4dbf]+/g) || [];
+      const uniqueKanji = Array.from(new Set(Array.from(kanjiMatches.join('')))).slice(0, 6);
+      if (!uniqueKanji.length) {
+        return res.json({ query: rawQ, items: [] });
+      }
+
+      // Build candidate multi-kanji substrings (e.g. "市役所職員" -> "市役所職員", "市役所", "職員", "役所"...)
+      const compoundSubstrings = new Set<string>();
+      for (const block of kanjiMatches) {
+        const chars = Array.from(block);
+        if (chars.length >= 2) {
+          for (let i = 0; i < chars.length; i++) {
+            for (let j = i + 2; j <= chars.length; j++) {
+              compoundSubstrings.add(chars.slice(i, j).join(''));
+            }
+          }
+        }
+      }
+      const primaryBlock = kanjiMatches[0] || '';
+      const isMultiKanjiQuery = Array.from(kanjiMatches.join('')).length > 1;
+
+      const wordBuckets = await Promise.all(
+        uniqueKanji.map((ch) =>
+          fetchJsonCached<any[]>(`kanjiapi:words:${ch}`, [
+            `https://kanjiapi.dev/v1/words/${encodeURIComponent(ch)}`,
+          ]).catch(() => [])
+        )
+      );
+
+      const queryLower = rawQ.toLowerCase();
+      const seen = new Set<string>();
+      const matches: {
+        word: string;
+        reading: string;
+        romaji: string;
+        meaning: string;
+        isCommon: boolean;
+        exactMatch: boolean;
+        matchScore: number;
+      }[] = [];
+
+      for (const wData of wordBuckets) {
+        for (const entry of wData || []) {
+          const glosses = (entry.meanings || [])
+            .flatMap((m: any) => (Array.isArray(m.glosses) ? m.glosses : []))
+            .slice(0, 4)
+            .join(', ');
+          if (!glosses) continue;
+
+          for (const variant of entry.variants || []) {
+            const written = String(variant.written || '').trim();
+            const pronounced = String(variant.pronounced || '').trim();
+            if (!written || !pronounced || seen.has(`${written}:${pronounced}`)) continue;
+
+            let matchedSpan = 0;
+            const exact =
+              written === rawQ ||
+              written === primaryBlock ||
+              pronounced === rawQ ||
+              kanaToRomaji(pronounced).toLowerCase() === queryLower;
+
+            if (exact) {
+              matchedSpan = Array.from(written).length + 10;
+            } else if (isMultiKanjiQuery) {
+              // Check exact match to any 2+ kanji sub-compound (e.g. 市役所, 職員, 帰宅)
+              if (compoundSubstrings.has(written)) {
+                matchedSpan = Array.from(written).length * 2;
+              } else {
+                // Also accept words like "帰宅する" that contain a 2+ kanji compound
+                for (const sub of compoundSubstrings) {
+                  if (written.includes(sub) && Array.from(sub).length > matchedSpan) {
+                    matchedSpan = Array.from(sub).length;
+                  }
+                }
+              }
+              if (matchedSpan === 0) continue;
+            } else {
+              if (!written.includes(uniqueKanji[0])) continue;
+              matchedSpan = written === uniqueKanji[0] ? 2 : 1;
+            }
+
+            seen.add(`${written}:${pronounced}`);
+            matches.push({
+              word: written,
+              reading: pronounced,
+              romaji: kanaToRomaji(pronounced),
+              meaning: glosses,
+              isCommon: Array.isArray(variant.priorities) && variant.priorities.length > 0,
+              exactMatch: exact,
+              matchScore: matchedSpan,
+            });
+          }
+        }
+      }
+
+      matches.sort(
+        (a, b) =>
+          Number(b.exactMatch) - Number(a.exactMatch) ||
+          b.matchScore - a.matchScore ||
+          Number(b.isCommon) - Number(a.isCommon) ||
+          a.word.length - b.word.length
+      );
+
+      res.json({
+        query: rawQ,
+        items: matches.slice(0, 36).map(({ matchScore: _s, ...rest }) => rest),
+      });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Jukugo lookup failed' });
     }
   });
 
@@ -902,7 +1064,12 @@ async function startServer() {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Kanji Finder request failed';
-      res.status(502).json({ error: msg });
+      const isQuota = /429|503|resource_exhausted|quota|rate limit|exhausted/i.test(msg);
+      const status = isQuota ? 429 : 502;
+      const userMsg = isQuota
+        ? 'Gemini free tier quota temporarily reached. Don’t worry, it is 100% free and resets automatically (usually within a minute or daily). Try again shortly!'
+        : msg;
+      res.status(status).json({ error: userMsg });
     }
   });
 
@@ -1102,14 +1269,178 @@ async function startServer() {
     };
   }
 
-  // 8c. Theatre Video Immersion Transcription & Translation (YouTube Captions + Gemini)
+  function detectIsMusicCategory(title: string, author: string, category: string): boolean {
+    if (category === 'music') return true;
+    if (category === 'video') return false;
+    const combined = `${title} ${author}`;
+    if (/\b(?:episode|ep\.?\s*\d+|muse asia|podcast|radio|interview|vlog|full movie|trailer|dialogue)\b|第\d+話|アニメ|本編/i.test(combined)) {
+      return false;
+    }
+    return /\b(?:music\s*video|official\s*mv|lyric\s*video|full\s*ver|song|cover|vevo|the\s*first\s*take|mv|ost|audio)\b|-\s*topic\b|主題歌|歌ってみた|音楽|公式|秦\s*基博|yoasobi|米津玄師|lisa|ado|あいみょん/i.test(
+      combined
+    );
+  }
+
+  function cleanMusicSearchText(title: string, author: string): {
+    exactNorm: string;
+    cleanedTrack: string;
+    cleanedAuthor: string;
+  } {
+    const exactNorm = title
+      .replace(/[「」『』【】\[\]()（）]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const cleanedAuthor = author
+      .replace(/vevo$/i, '')
+      .replace(/\s*-\s*topic$/i, '')
+      .replace(/\s*official.*$/i, '')
+      .trim();
+
+    let cleanedTrack = title
+      .replace(/【[^】]*】|\[[^\]]*\]|\([^)]*(?:official|mv|music video|lyric|audio|live|full|ver|short|pv|sub)[^)]*\)/gi, ' ')
+      .replace(/\b(?:official\s*(?:music\s*)?video|music\s*video|lyric\s*video|full\s*ver\.?|mv|pv|audio|hd|4k|the\s*first\s*take)\b/gi, ' ')
+      .replace(/[「」『』【】\[\]()（）\-–—|/]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (cleanedAuthor && cleanedTrack.toLowerCase().includes(cleanedAuthor.toLowerCase())) {
+      cleanedTrack = cleanedTrack.replace(new RegExp(cleanedAuthor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '').trim();
+    }
+
+    return { exactNorm, cleanedTrack, cleanedAuthor };
+  }
+
+  function parseSyncedLrcToCues(lrc: string): { startSec: number; endSec: number; text: string }[] {
+    const events: { timeSec: number; text: string }[] = [];
+    for (const rawLine of lrc.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const tagRe = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+      const times: number[] = [];
+      let m: RegExpExecArray | null;
+      while ((m = tagRe.exec(line)) !== null) {
+        const mins = Number(m[1]);
+        const secs = Number(m[2]);
+        const fracRaw = m[3] || '0';
+        const frac = Number(fracRaw) / (fracRaw.length === 3 ? 1000 : fracRaw.length === 2 ? 100 : 10);
+        times.push(mins * 60 + secs + frac);
+      }
+      if (!times.length) continue;
+      const lyricText = line.replace(tagRe, '').trim();
+      for (const t of times) {
+        events.push({ timeSec: t, text: lyricText });
+      }
+    }
+
+    events.sort((a, b) => a.timeSec - b.timeSec);
+
+    const cues: { startSec: number; endSec: number; text: string }[] = [];
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (!ev.text) continue; // instrumental break marker; only affects previous cue endSec
+      const next = events[i + 1];
+      let endSec = next
+        ? Math.min(next.timeSec - 0.05, ev.timeSec + 7.5)
+        : ev.timeSec + 5.5;
+      if (endSec <= ev.timeSec + 0.5) {
+        endSec = ev.timeSec + 2.2;
+      }
+      cues.push({
+        startSec: Number(ev.timeSec.toFixed(2)),
+        endSec: Number(endSec.toFixed(2)),
+        text: ev.text,
+      });
+    }
+    return cues;
+  }
+
+  async function fetchLrclibMusicLyrics(
+    title: string,
+    author: string
+  ): Promise<{ syncedCues: { startSec: number; endSec: number; text: string }[]; plainLyrics?: string } | null> {
+    const { exactNorm, cleanedTrack, cleanedAuthor } = cleanMusicSearchText(title, author);
+    const wantsMv = /\b(?:music\s*video|mv)\b/i.test(title);
+    const queries = Array.from(
+      new Set(
+        [
+          exactNorm,
+          cleanedAuthor && cleanedTrack ? `${cleanedTrack} ${cleanedAuthor}` : '',
+          cleanedTrack,
+        ].filter((q) => q.length >= 2)
+      )
+    );
+
+    const candidates: any[] = [];
+    for (const q of queries) {
+      const list = await fetchJsonCached<any[]>(`lrclib:search:${q}`, [
+        `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
+      ]).catch(() => []);
+      if (Array.isArray(list) && list.length) {
+        candidates.push(...list);
+        if (list.some((x) => x.syncedLyrics && (x.duration || 0) >= 45)) {
+          break;
+        }
+      }
+    }
+
+    if (!candidates.length) return null;
+
+    const scored = candidates
+      .filter((item) => {
+        const name = `${item.trackName || ''} ${item.artistName || ''}`.toLowerCase();
+        if (/backing track|karaoke|instrumental|off vocal|\binst\.?\b/i.test(name) && !/karaoke|instrumental|backing/i.test(title)) {
+          return false;
+        }
+        return Boolean(item.syncedLyrics || item.plainLyrics) && Number(item.duration || 0) >= 30;
+      })
+      .map((item) => {
+        const synced = String(item.syncedLyrics || '');
+        const plain = String(item.plainLyrics || '');
+        const body = synced || plain;
+        const hasJa = /[\u3040-\u30ff\u4e00-\u9faf]/.test(body);
+        const cues = synced ? parseSyncedLrcToCues(synced) : [];
+        const nameLower = `${item.trackName || ''} ${item.artistName || ''}`.toLowerCase();
+        const mvMatch = wantsMv && /(music\s*video|\bmv\b)/i.test(nameLower) ? 1 : 0;
+        const score =
+          (cues.length >= 8 ? 100 : 0) +
+          (hasJa ? 40 : 0) +
+          mvMatch * 25 +
+          Math.min(cues.length, 60);
+        return { item, cues, plain, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const best = scored[0];
+    if (!best) return null;
+    if (best.cues.length >= 6) {
+      return { syncedCues: best.cues };
+    }
+    if (best.plain && /[\u3040-\u30ff\u4e00-\u9faf]/.test(best.plain)) {
+      return { syncedCues: [], plainLyrics: best.plain };
+    }
+    return null;
+  }
+
+  // 8c. Theatre Video Immersion Transcription & Translation (Music Lyrics API + YouTube Captions + Gemini)
   app.post('/api/ai/theatre-transcribe', async (req, res) => {
     try {
       const youtubeUrl = String(req.body?.youtubeUrl || '').trim();
       const customSubtitles = String(req.body?.customSubtitles || '').trim();
+      const rawCat = String(req.body?.category || 'auto').toLowerCase();
+      const category: 'auto' | 'music' | 'video' =
+        rawCat === 'music' ? 'music' : rawCat === 'video' ? 'video' : 'auto';
       const videoId = extractYoutubeId(youtubeUrl);
       if (!videoId) {
         return res.status(400).json({ error: 'Please paste a valid YouTube video URL or 11-character ID.' });
+      }
+
+      const transcriptCacheKey = `theatre:transcript:v3:${videoId}:${category}`;
+      if (!customSubtitles) {
+        const cachedTranscript = apiCache.get(transcriptCacheKey);
+        if (cachedTranscript && cachedTranscript.expiresAt > Date.now()) {
+          return res.json(cachedTranscript.data);
+        }
       }
 
       const oembed = await fetch(
@@ -1120,11 +1451,13 @@ async function startServer() {
 
       const title = String(oembed?.title || `YouTube Video (${videoId})`);
       const author = String(oembed?.author_name || 'YouTube');
+      const isMusic = detectIsMusicCategory(title, author, category);
 
       let rawCues: { startSec: number; endSec: number; text: string }[] = [];
       let captionLanguage = 'ja';
       let isJapaneseSource = true;
-      let captionSource: 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video' = 'youtube-ja';
+      let captionSource: 'lrclib-lyrics' | 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video' = 'youtube-ja';
+      let officialPlainLyricsHint = '';
 
       if (customSubtitles) {
         rawCues = parseCustomSubtitles(customSubtitles);
@@ -1132,23 +1465,59 @@ async function startServer() {
         captionLanguage = isJapaneseSource ? 'ja' : 'en';
         captionSource = 'custom-subtitles';
       } else {
-        const yt = await fetchYoutubeCaptions(videoId).catch(() => null);
-        if (yt && yt.cues.length) {
-          rawCues = yt.cues.slice(0, 48);
-          captionLanguage = yt.lang;
-          isJapaneseSource = yt.isJapanese;
-          captionSource = yt.isJapanese ? 'youtube-ja' : 'youtube-translated';
-        } else {
-          captionSource = 'gemini-video';
-          captionLanguage = 'ja';
+        // 1. For Music category (auto-detected or explicitly chosen), prioritize synced Music Lyrics API (LRCLIB)
+        if (isMusic) {
+          const lrcMatch = await fetchLrclibMusicLyrics(title, author).catch(() => null);
+          if (lrcMatch?.syncedCues?.length) {
+            rawCues = lrcMatch.syncedCues.slice(0, 320);
+            captionLanguage = 'ja';
+            isJapaneseSource = true;
+            captionSource = 'lrclib-lyrics';
+          } else if (lrcMatch?.plainLyrics) {
+            officialPlainLyricsHint = lrcMatch.plainLyrics;
+          }
+        }
+
+        // 2. Otherwise check YouTube CC tracks (skip non-JA CC if Gemini should handle dub, unless JA CC exists)
+        if (!rawCues.length) {
+          const yt = await fetchYoutubeCaptions(videoId).catch(() => null);
+          if (yt && yt.cues.length && yt.isJapanese) {
+            rawCues = yt.cues.slice(0, 320);
+            captionLanguage = yt.lang;
+            isJapaneseSource = true;
+            captionSource = 'youtube-ja';
+          } else if (yt && yt.cues.length && !isMusic) {
+            rawCues = yt.cues.slice(0, 320);
+            captionLanguage = yt.lang;
+            isJapaneseSource = yt.isJapanese;
+            captionSource = 'youtube-translated';
+          } else {
+            captionSource = 'gemini-video';
+            captionLanguage = 'ja';
+          }
         }
       }
 
       const ai = getGeminiClient();
 
       if (captionSource === 'gemini-video') {
+        const parseClockToSec = (raw: unknown): number => {
+          if (typeof raw === 'number' && Number.isFinite(raw)) return Math.max(0, raw);
+          const s = String(raw || '').trim();
+          if (s.includes(':')) {
+            const parts = s.split(':').map((p) => Number(p.replace(',', '.')));
+            if (parts.some((n) => Number.isNaN(n))) return 0;
+            if (parts.length === 3) return Math.max(0, parts[0] * 3600 + parts[1] * 60 + parts[2]);
+            if (parts.length === 2) return Math.max(0, parts[0] * 60 + parts[1]);
+          }
+          const num = Number(s);
+          return Number.isFinite(num) ? Math.max(0, num) : 0;
+        };
+
         try {
-          const videoPrompt = `Video title: "${title}" (${author}). Listen closely to the spoken Japanese audio dialogue in this video. Transcribe up to 40 important spoken Japanese dialogue lines spanning the video with accurate startSec and endSec timestamps (in seconds), natural Japanese text (ja using standard kanji/kana), natural Hepburn romaji (ascii only), accurate English translation (en), and up to 4 notable kanji/vocab keywords present in each line. Order lines chronologically by startSec.`;
+          const videoPrompt = officialPlainLyricsHint
+            ? `Video title: "${title}" (${author}). Align the exact playback start times in this audio/video to the official Japanese lyrics below. Keep the official kanji/kana spelling word-for-word without changing any words. Output ONLY lines formatted strictly as MM:SS|Japanese lyric line.\n\nOfficial Lyrics:\n${officialPlainLyricsHint}`
+            : `Video title: "${title}" (${author}). Listen to the ENTIRE Japanese audio continuously from 00:00 to the end, including opening/ending songs, singing vocals, dialogue, and narration. Output ONLY plain lines formatted strictly as MM:SS|Japanese phrase (one short spoken clause or sung lyric line per line, typically 2-6 seconds each, e.g. 00:20|どうして君が泣くの). Never merge multiple verses or sentences onto one line. Cover the ENTIRE video from start to finish with exact playback start times.`;
 
           const interaction = await ai.interactions.create({
             model: 'gemini-3.5-flash-lite',
@@ -1164,61 +1533,62 @@ async function startServer() {
               },
             ],
             system_instruction:
-              'You are an expert Japanese-English anime & media audio transcriber and translator for Japanese language learners. Transcribe what is actually spoken in the Japanese audio track with accurate timestamps in seconds. Never hallucinate random lines if speech is absent; return strictly valid JSON matching the schema.',
+              'You are a precision Japanese audio & lyric timecoder. Output ONLY lines in the exact format MM:SS|Japanese text (or HH:MM:SS|Japanese text). One short sung line or spoken phrase per line. No numbering, no English, no markdown, no commentary.',
             generation_config: {
               thinking_level: 'minimal',
-            },
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: {
-                type: 'object',
-                properties: {
-                  items: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        idx: { type: 'integer' },
-                        startSec: { type: 'number' },
-                        endSec: { type: 'number' },
-                        ja: { type: 'string' },
-                        romaji: { type: 'string' },
-                        en: { type: 'string' },
-                        keywords: { type: 'array', items: { type: 'string' } },
-                      },
-                      required: ['idx', 'startSec', 'endSec', 'ja', 'romaji', 'en', 'keywords'],
-                    },
-                  },
-                },
-                required: ['items'],
-              },
+              max_output_tokens: 16384,
             },
             store: false,
           });
 
-          const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
-          const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
-          const cues = rawItems
-            .map((row: any, idx: number) => {
-              const startSec = Math.max(0, Number(row.startSec) || 0);
-              const endSec = Math.max(startSec + 1, Number(row.endSec) || startSec + 3);
-              const ja = String(row.ja || '').trim();
-              if (!ja) return null;
-              return {
-                id: `cue-${idx}`,
-                startSec: Number(startSec.toFixed(2)),
-                endSec: Number(endSec.toFixed(2)),
-                ja,
-                romaji: String(row.romaji || kanaToRomaji(ja)),
-                en: String(row.en || ''),
-                keywords: Array.isArray(row.keywords) ? row.keywords.slice(0, 4).map(String) : [],
-              };
-            })
-            .filter((x: any): x is NonNullable<typeof x> => x !== null)
-            .sort((a: any, b: any) => a.startSec - b.startSec);
+          const rawText = String(interaction.output_text || '');
+          const parsedLines: { startSec: number; endSec?: number; ja: string }[] = [];
+          for (const rawLine of rawText.split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            // Match "MM:SS|text", "HH:MM:SS|text", or "MM:SS-MM:SS|text"
+            const m = line.match(
+              /^(?:\d+\.\s*)?(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?)\s*(?:[-–~]\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?))?\s*\|\s*(.+)$/
+            );
+            if (!m) continue;
+            const startSec = parseClockToSec(m[1]);
+            const endSec = m[2] ? parseClockToSec(m[2]) : undefined;
+            const ja = m[3].trim();
+            if (!ja) continue;
+            parsedLines.push({ startSec, endSec, ja });
+          }
 
-          if (!cues.length) {
+          parsedLines.sort((a, b) => a.startSec - b.startSec);
+
+          // Deduplicate consecutive identical timestamps/lyrics and build tight rawCues
+          const compactRaw: { startSec: number; endSec: number; text: string }[] = [];
+          for (let i = 0; i < parsedLines.length; i++) {
+            const curr = parsedLines[i];
+            const prev = compactRaw[compactRaw.length - 1];
+            if (prev && prev.text === curr.ja && Math.abs(curr.startSec - prev.startSec) < 3) {
+              continue;
+            }
+            const next = parsedLines[i + 1];
+            let endSec =
+              curr.endSec && curr.endSec > curr.startSec
+                ? curr.endSec
+                : next
+                ? Math.min(next.startSec - 0.05, curr.startSec + 6.5)
+                : curr.startSec + 5;
+            if (endSec <= curr.startSec + 0.8) {
+              endSec = curr.startSec + 2.5;
+            }
+            if (prev && prev.endSec > curr.startSec) {
+              prev.endSec = Number(Math.max(prev.startSec + 0.6, curr.startSec - 0.05).toFixed(2));
+            }
+            compactRaw.push({
+              startSec: Number(curr.startSec.toFixed(2)),
+              endSec: Number(endSec.toFixed(2)),
+              text: curr.ja,
+            });
+          }
+
+          if (!compactRaw.length) {
             return res.status(422).json({
               error:
                 'No clear Japanese spoken dialogue was detected in this video. Try another Japanese-dubbed episode or paste .srt/.vtt subtitles below.',
@@ -1228,14 +1598,7 @@ async function startServer() {
             });
           }
 
-          return res.json({
-            videoId,
-            title,
-            author,
-            captionLanguage,
-            captionSource,
-            cues,
-          });
+          rawCues = compactRaw;
         } catch (videoErr) {
           const msg = videoErr instanceof Error ? videoErr.message : String(videoErr);
           if (msg.includes('exceeds the maximum number of tokens')) {
@@ -1259,52 +1622,61 @@ async function startServer() {
         }
       }
 
-      const cuePayload = rawCues.map((c, idx) => ({ idx, text: c.text }));
+      // Stage 2: Fast parallel batched JSON translation (romaji, English, keywords) preserving every line idx
+      const BATCH_SIZE = 55;
+      const chunks: { idx: number; text: string }[][] = [];
+      for (let i = 0; i < rawCues.length; i += BATCH_SIZE) {
+        chunks.push(rawCues.slice(i, i + BATCH_SIZE).map((c, offset) => ({ idx: i + offset, text: c.text })));
+      }
 
-      const prompt = isJapaneseSource
-        ? `Video title: "${title}" (${author}). For each Japanese subtitle line below, provide natural Hepburn romaji, accurate English translation, and up to 4 notable Japanese kanji/vocab keywords present in the line. Preserve idx exactly.`
-        : `Video title: "${title}" (${author}). The YouTube captions below are in ${captionLanguage}. For each line, provide natural spoken Japanese anime/dialogue translation in kanji+kana (ja), Hepburn romaji, polished English (en), and up to 4 notable Japanese kanji/vocab keywords. Preserve idx exactly.`;
+      const byIdx = new Map<number, any>();
+      await Promise.all(
+        chunks.map(async (cuePayload) => {
+          const prompt = isJapaneseSource
+            ? `Video title: "${title}" (${author}). For each Japanese subtitle/lyric line below, provide natural Hepburn romaji, accurate English translation, and up to 4 notable Japanese kanji/vocab keywords present in the line. Preserve idx exactly.`
+            : `Video title: "${title}" (${author}). The YouTube captions below are in ${captionLanguage}. For each line, provide natural spoken Japanese anime/dialogue translation in kanji+kana (ja), Hepburn romaji, polished English (en), and up to 4 notable Japanese kanji/vocab keywords. Preserve idx exactly.`;
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
-        input: `${prompt}\n\nLines JSON:\n${JSON.stringify(cuePayload)}`,
-        system_instruction:
-          'You are an expert Japanese-English anime & media translator for language learners. Return strictly valid JSON matching the schema.',
-        generation_config: {
-          thinking_level: 'minimal',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              items: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    idx: { type: 'integer' },
-                    ja: { type: 'string' },
-                    romaji: { type: 'string' },
-                    en: { type: 'string' },
-                    keywords: { type: 'array', items: { type: 'string' } },
+          const interaction = await ai.interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            input: `${prompt}\n\nLines JSON:\n${JSON.stringify(cuePayload)}`,
+            system_instruction:
+              'You are an expert Japanese-English anime & media translator for language learners. Return strictly valid JSON matching the schema.',
+            generation_config: {
+              thinking_level: 'minimal',
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  items: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        idx: { type: 'integer' },
+                        ja: { type: 'string' },
+                        romaji: { type: 'string' },
+                        en: { type: 'string' },
+                        keywords: { type: 'array', items: { type: 'string' } },
+                      },
+                      required: ['idx', 'ja', 'romaji', 'en', 'keywords'],
+                    },
                   },
-                  required: ['idx', 'ja', 'romaji', 'en', 'keywords'],
                 },
+                required: ['items'],
               },
             },
-            required: ['items'],
-          },
-        },
-        store: false,
-      });
+            store: false,
+          });
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
-      const byIdx = new Map<number, any>();
-      for (const row of Array.isArray(parsed.items) ? parsed.items : []) {
-        byIdx.set(Number(row.idx), row);
-      }
+          const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+          for (const row of Array.isArray(parsed.items) ? parsed.items : []) {
+            byIdx.set(Number(row.idx), row);
+          }
+        })
+      );
 
       const cues = rawCues.map((c, idx) => {
         const aiRow = byIdx.get(idx);
@@ -1320,18 +1692,26 @@ async function startServer() {
         };
       });
 
-      res.json({
+      const payload = {
         videoId,
         title,
         author,
         captionLanguage,
         captionSource,
         cues,
-      });
+      };
+      if (!customSubtitles) {
+        apiCache.set(transcriptCacheKey, { data: payload, expiresAt: Date.now() + CACHE_TTL_MS });
+      }
+      res.json(payload);
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Failed to transcribe YouTube video',
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to transcribe YouTube video';
+      const isQuota = /429|503|resource_exhausted|quota|rate limit|exhausted/i.test(msg);
+      const status = isQuota ? 429 : 502;
+      const userMsg = isQuota
+        ? 'Gemini free tier quota temporarily reached. Don’t worry, it is 100% free and resets automatically (usually within a minute or daily). Try again shortly!'
+        : msg;
+      res.status(status).json({ error: userMsg });
     }
   });
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookOpen,
@@ -26,6 +26,7 @@ import type {
   UserStatsData,
 } from '../../types/lms';
 import { CoursePlayer } from '../CoursePlayer';
+import { CourseThumbnail } from '../CourseThumbnail';
 import { LearnLibrary, type LearnSubTab } from '../LearnLibrary';
 import { GamesHub, type GameKind } from '../GamesHub';
 import { JlptExamSimulator } from '../JlptExamSimulator';
@@ -95,6 +96,17 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
   const [learnInitialTab, setLearnInitialTab] = useState<LearnSubTab>('hub');
   const [learnNavNonce, setLearnNavNonce] = useState(0);
   const [gameInitialKind, setGameInitialKind] = useState<GameKind>('hub');
+  const [gameNavNonce, setGameNavNonce] = useState(0);
+  const [visitedTabs, setVisitedTabs] = useState<Set<DesktopTab>>(() => new Set([activeTab]));
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   const selectedCourse = allCourses.find((c) => c.id === openCourseId) || null;
 
@@ -117,6 +129,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
 
   const openGames = (kind: GameKind = 'hub') => {
     setGameInitialKind(kind);
+    setGameNavNonce((n) => n + 1);
     navigate('games');
   };
 
@@ -342,17 +355,20 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
                     onClick={() => onOpenCourse(course.id)}
                     className="bg-white rounded-2xl p-5 border border-zinc-200 hover:border-zinc-900 cursor-pointer transition-colors flex flex-col justify-between gap-4"
                   >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs text-zinc-500">
-                        <span className="font-bold text-zinc-900">JLPT {course.level}</span>
-                        <span>
-                          {course.coverType === 'openjlpt' ? 'OpenJLPT CC BY-SA' : 'Studio Course'}
-                        </span>
+                    <div className="flex items-start gap-3.5">
+                      <CourseThumbnail course={course} variant="square-md" />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center justify-between text-xs text-zinc-500 gap-2">
+                          <span className="font-bold text-zinc-900">JLPT {course.level}</span>
+                          <span className="truncate">
+                            {course.coverType === 'openjlpt' ? 'OpenJLPT CC BY-SA' : 'Studio Course'}
+                          </span>
+                        </div>
+                        <h3 className="font-bold text-base text-zinc-900 leading-snug line-clamp-2">
+                          {course.title}
+                        </h3>
+                        <p className="text-xs text-zinc-600 line-clamp-2">{course.description}</p>
                       </div>
-                      <h3 className="font-bold text-base text-zinc-900 leading-snug">
-                        {course.title}
-                      </h3>
-                      <p className="text-xs text-zinc-600 line-clamp-2">{course.description}</p>
                     </div>
 
                     <div className="space-y-2">
@@ -449,13 +465,18 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
                 onClick={() => onOpenCourse(c.id)}
                 className="bg-white rounded-2xl p-5 border border-zinc-200 hover:border-zinc-900 cursor-pointer transition-colors flex flex-col justify-between gap-4"
               >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs text-zinc-500">
-                    <span className="font-bold text-zinc-900">JLPT {c.level}</span>
-                    <span>{c.mentorName}</span>
+                <div className="flex items-start gap-3.5">
+                  <CourseThumbnail course={c} variant="square-md" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-zinc-500 gap-2">
+                      <span className="font-bold text-zinc-900">JLPT {c.level}</span>
+                      <span className="truncate">{c.mentorName}</span>
+                    </div>
+                    <h3 className="font-bold text-base text-zinc-900 line-clamp-2 leading-snug">
+                      {c.title}
+                    </h3>
+                    <p className="text-xs text-zinc-600 line-clamp-2">{c.description}</p>
                   </div>
-                  <h3 className="font-bold text-base text-zinc-900">{c.title}</h3>
-                  <p className="text-xs text-zinc-600 line-clamp-2">{c.description}</p>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-zinc-100 text-xs">
                   <span className="text-zinc-500 tabular-nums">
@@ -587,9 +608,11 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
     );
   };
 
-  const renderBody = () => {
-    if (selectedCourse) {
-      return (
+  const showCourseOverlay = Boolean(selectedCourse);
+
+  const renderBody = () => (
+    <>
+      {selectedCourse && (
         <CoursePlayer
           course={selectedCourse}
           completedLessons={completedLessons}
@@ -603,41 +626,54 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           onOpenStudio={onOpenStudio}
           layoutMode="desktop"
         />
-      );
-    }
+      )}
 
-    if (activeTab === 'home') return renderHome();
-    if (activeTab === 'mycourses') return renderMyCourses();
-    if (activeTab === 'learn') {
-      return (
-        <LearnLibrary
-          masteredKanji={masteredKanji}
-          onToggleMastered={onToggleMasteredKanji}
-          onLogStudyMinutes={onLogStudyMinutes}
-          initialSubTab={learnInitialTab}
-          initialSubTabNonce={learnNavNonce}
-          layoutMode="desktop"
-        />
-      );
-    }
-    if (activeTab === 'games') {
-      return (
-        <GamesHub
-          highScore={stats.duckHighScore}
-          masteredKanji={masteredKanji}
-          initialGame={gameInitialKind}
-          onSaveHighScore={onSaveHighScore}
-          onToggleMastered={onToggleMasteredKanji}
-          onLogStudyMinutes={onLogStudyMinutes}
-          layoutMode="desktop"
-        />
-      );
-    }
-    if (activeTab === 'exams') {
-      return <JlptExamSimulator onRecordQuizResult={onRecordQuizResult} layoutMode="desktop" />;
-    }
-    return renderProfile();
-  };
+      {!showCourseOverlay && activeTab === 'home' && renderHome()}
+
+      {visitedTabs.has('mycourses') && (
+        <div className={!showCourseOverlay && activeTab === 'mycourses' ? 'block' : 'hidden'}>
+          {renderMyCourses()}
+        </div>
+      )}
+
+      {visitedTabs.has('learn') && (
+        <div className={!showCourseOverlay && activeTab === 'learn' ? 'block' : 'hidden'}>
+          <LearnLibrary
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMasteredKanji}
+            onLogStudyMinutes={onLogStudyMinutes}
+            initialSubTab={learnInitialTab}
+            initialSubTabNonce={learnNavNonce}
+            layoutMode="desktop"
+          />
+        </div>
+      )}
+
+      {visitedTabs.has('games') && (
+        <div className={!showCourseOverlay && activeTab === 'games' ? 'block' : 'hidden'}>
+          <GamesHub
+            highScore={stats.duckHighScore}
+            masteredKanji={masteredKanji}
+            initialGame={gameInitialKind}
+            initialGameNonce={gameNavNonce}
+            isVisible={!showCourseOverlay && activeTab === 'games'}
+            onSaveHighScore={onSaveHighScore}
+            onToggleMastered={onToggleMasteredKanji}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode="desktop"
+          />
+        </div>
+      )}
+
+      {visitedTabs.has('exams') && (
+        <div className={!showCourseOverlay && activeTab === 'exams' ? 'block' : 'hidden'}>
+          <JlptExamSimulator onRecordQuizResult={onRecordQuizResult} layoutMode="desktop" />
+        </div>
+      )}
+
+      {!showCourseOverlay && activeTab === 'profile' && renderProfile()}
+    </>
+  );
 
   const sidebarLinks: { id: DesktopTab; label: string; icon: React.ReactNode }[] = [
     { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
@@ -669,7 +705,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           <nav className="flex items-center gap-6 text-sm font-medium text-zinc-600">
             <button
               type="button"
-              onClick={() => openLearn('hub')}
+              onClick={() => navigate('learn')}
               className="hover:text-zinc-950 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
             >
               Learn
@@ -683,7 +719,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => openGames('hub')}
+              onClick={() => navigate('games')}
               className="hover:text-zinc-950 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
             >
               Games
@@ -788,7 +824,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => (item.id === 'learn' ? openLearn('hub') : navigate(item.id))}
+                onClick={() => navigate(item.id)}
                 className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#FFD21E] text-zinc-950'

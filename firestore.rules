@@ -112,7 +112,7 @@ service cloud.firestore {
 
     function isValidCourse(data) {
       return data.keys().hasAll(['courseId', 'authorId', 'level', 'title', 'description', 'mentorName', 'duration', 'coverType', 'isPublished', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['courseId', 'authorId', 'level', 'title', 'description', 'mentorName', 'duration', 'coverType', 'isPublished', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['courseId', 'authorId', 'level', 'title', 'description', 'mentorName', 'duration', 'coverType', 'thumbnailUrl', 'thumbnailSymbol', 'thumbnailLabel', 'isPublished', 'createdAt', 'updatedAt'])
         && isValidId(data.courseId)
         && isValidId(data.authorId)
         && isValidLevel(data.level)
@@ -121,6 +121,9 @@ service cloud.firestore {
         && data.mentorName is string && data.mentorName.size() >= 1 && data.mentorName.size() <= 100
         && data.duration is string && data.duration.size() <= 50
         && data.coverType is string && data.coverType in ['openjlpt', 'custom']
+        && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1000))
+        && (!('thumbnailSymbol' in data) || (data.thumbnailSymbol is string && data.thumbnailSymbol.size() <= 24))
+        && (!('thumbnailLabel' in data) || (data.thumbnailLabel is string && data.thumbnailLabel.size() <= 24))
         && data.isPublished is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -286,7 +289,7 @@ service cloud.firestore {
         && incoming().authorId == existing().authorId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['level', 'title', 'description', 'mentorName', 'duration', 'coverType', 'isPublished', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['level', 'title', 'description', 'mentorName', 'duration', 'coverType', 'thumbnailUrl', 'thumbnailSymbol', 'thumbnailLabel', 'isPublished', 'updatedAt']);
       allow delete: if isValidId(courseId)
         && isVerifiedUser()
         && (existing().authorId == request.auth.uid || isAdmin());

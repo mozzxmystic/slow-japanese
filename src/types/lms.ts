@@ -38,6 +38,7 @@ export interface OpenJlptVocabItem {
   meanings: string[];
   level: JlptLevel;
   pos: string[];
+  other_forms?: string[];
   examples: OpenJlptExample[];
 }
 
@@ -99,6 +100,9 @@ export interface CourseItem {
   mentorName: string;
   duration: string;
   coverType: 'openjlpt' | 'custom';
+  thumbnailUrl?: string;
+  thumbnailSymbol?: string;
+  thumbnailLabel?: string;
   isPublished: boolean;
   lessons: LessonItem[];
 }
@@ -187,12 +191,14 @@ export interface TheatreCue {
   keywords: string[];
 }
 
+export type TheatreCategory = 'auto' | 'music' | 'video';
+
 export interface TheatreTranscriptResponse {
   videoId: string;
   title: string;
   author: string;
   captionLanguage: string;
-  captionSource: 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video';
+  captionSource: 'lrclib-lyrics' | 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video';
   cues: TheatreCue[];
 }
 

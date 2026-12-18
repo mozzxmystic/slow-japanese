@@ -2,9 +2,11 @@ import type {
   CourseItem,
   JlptLevel,
   JlptQuestion,
+  JukugoEntry,
   KanjiEntry,
   KanjiFinderResponse,
   OpenExamSummary,
+  OpenJlptGrammarItem,
   OpenJlptMeta,
   OpenJlptVocabItem,
   StrokeOrderData,
@@ -42,9 +44,31 @@ export const openSourceApi = {
     );
   },
 
-  getVocab(level: JlptLevel, q = '', limit = 60): Promise<{ total: number; items: OpenJlptVocabItem[] }> {
+  getVocab(
+    level: JlptLevel | 'ALL',
+    q = '',
+    limit = 60,
+    offset = 0
+  ): Promise<{ total: number; items: OpenJlptVocabItem[] }> {
     return fetchApiJson<{ total: number; items: OpenJlptVocabItem[] }>(
-      `/api/opensource/vocab?level=${encodeURIComponent(level)}&q=${encodeURIComponent(q)}&limit=${limit}`
+      `/api/opensource/vocab?level=${encodeURIComponent(level)}&q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`
+    );
+  },
+
+  getGrammar(
+    level: JlptLevel | 'ALL' = 'ALL',
+    q = '',
+    limit = 50,
+    offset = 0
+  ): Promise<{ total: number; items: OpenJlptGrammarItem[] }> {
+    return fetchApiJson<{ total: number; items: OpenJlptGrammarItem[] }>(
+      `/api/opensource/grammar?level=${encodeURIComponent(level)}&q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`
+    );
+  },
+
+  getJukugo(q: string): Promise<{ query: string; items: (JukugoEntry & { exactMatch?: boolean })[] }> {
+    return fetchApiJson<{ query: string; items: (JukugoEntry & { exactMatch?: boolean })[] }>(
+      `/api/opensource/jukugo?q=${encodeURIComponent(q)}`
     );
   },
 
@@ -96,16 +120,17 @@ export const openSourceApi = {
 
   transcribeTheatreVideo(
     youtubeUrl: string,
-    customSubtitles?: string
+    customSubtitles?: string,
+    category: 'auto' | 'music' | 'video' = 'auto'
   ): Promise<TheatreTranscriptResponse> {
     return fetchApiJson<TheatreTranscriptResponse>(
       '/api/ai/theatre-transcribe',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ youtubeUrl, customSubtitles }),
+        body: JSON.stringify({ youtubeUrl, customSubtitles, category }),
       },
-      120000
+      180000
     );
   },
 

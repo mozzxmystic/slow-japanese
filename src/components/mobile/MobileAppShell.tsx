@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bell,
@@ -29,6 +29,7 @@ import type {
   UserStatsData,
 } from '../../types/lms';
 import { CoursePlayer } from '../CoursePlayer';
+import { CourseThumbnail, LEVEL_EMBLEM } from '../CourseThumbnail';
 import { LearnLibrary, type LearnSubTab } from '../LearnLibrary';
 import { GamesHub, type GameKind } from '../GamesHub';
 import { JlptExamSimulator } from '../JlptExamSimulator';
@@ -64,14 +65,6 @@ interface MobileAppShellProps {
   isEmbeddedPreview?: boolean;
 }
 
-const LEVEL_EMBLEM: Record<JlptLevel, { kana: string; bg: string; accent: string }> = {
-  N5: { kana: 'あ', bg: 'bg-amber-100', accent: 'text-amber-900' },
-  N4: { kana: '漢', bg: 'bg-sky-100', accent: 'text-sky-900' },
-  N3: { kana: '語', bg: 'bg-emerald-100', accent: 'text-emerald-900' },
-  N2: { kana: '文', bg: 'bg-purple-100', accent: 'text-purple-900' },
-  N1: { kana: '極', bg: 'bg-rose-100', accent: 'text-rose-900' },
-};
-
 export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   user,
   meta,
@@ -106,6 +99,17 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const [learnInitialTab, setLearnInitialTab] = useState<LearnSubTab>('hub');
   const [learnNavNonce, setLearnNavNonce] = useState(0);
   const [gameInitialKind, setGameInitialKind] = useState<GameKind>('hub');
+  const [gameNavNonce, setGameNavNonce] = useState(0);
+  const [visitedTabs, setVisitedTabs] = useState<Set<MobileTab>>(() => new Set([activeTab]));
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   const selectedCourse = allCourses.find((c) => c.id === openCourseId) || null;
 
@@ -118,6 +122,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
   const openGamesSection = (kind: GameKind = 'hub') => {
     setGameInitialKind(kind);
+    setGameNavNonce((n) => n + 1);
     onOpenCourse(null);
     onChangeTab('games');
   };
@@ -234,7 +239,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           ) : (
             <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2 snap-x">
               {continueCourses.map((course) => {
-                const emblem = LEVEL_EMBLEM[course.level];
                 const doneCount = course.lessons.filter((l) => completedLessons[l.id]).length;
                 return (
                   <div
@@ -242,12 +246,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                     onClick={() => onOpenCourse(course.id)}
                     className="min-w-[295px] w-[86%] shrink-0 snap-start bg-white rounded-3xl p-3.5 border border-zinc-100 shadow-[0_8px_24px_rgba(24,24,27,0.06)] flex items-center gap-3.5 cursor-pointer"
                   >
-                    <div
-                      className={`w-20 h-20 rounded-2xl ${emblem.bg} ${emblem.accent} flex flex-col items-center justify-center shrink-0`}
-                    >
-                      <span className="jp-font text-2xl font-extrabold">{emblem.kana}</span>
-                      <span className="text-[10px] font-bold mt-0.5">{course.level}</span>
-                    </div>
+                    <CourseThumbnail course={course} variant="square-md" />
 
                     <div className="flex-1 min-w-0">
                       <div className="text-[11px] font-medium text-zinc-400">
@@ -364,7 +363,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
           <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
             {filteredCourses.map((course) => {
-              const emblem = LEVEL_EMBLEM[course.level];
               const saved = bookmarks.includes(course.id);
               return (
                 <div
@@ -372,11 +370,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                   onClick={() => onOpenCourse(course.id)}
                   className="w-60 shrink-0 bg-white rounded-3xl p-3 border border-zinc-100 shadow-xs cursor-pointer"
                 >
-                  <div
-                    className={`h-28 rounded-2xl ${emblem.bg} ${emblem.accent} flex flex-col items-center justify-center relative`}
-                  >
-                    <span className="jp-font text-4xl font-extrabold">{emblem.kana}</span>
-                    <span className="text-xs font-bold mt-0.5">JLPT {course.level}</span>
+                  <CourseThumbnail course={course} variant="card-top">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -391,7 +385,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                         }`}
                       />
                     </button>
-                  </div>
+                  </CourseThumbnail>
 
                   <div className="mt-2.5 px-1 space-y-1">
                     <div className="text-[11px] font-medium text-zinc-400">
@@ -400,7 +394,9 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                     <div className="font-bold text-sm text-zinc-900 line-clamp-1">
                       {course.title}
                     </div>
-                    <div className="text-[11px] text-zinc-500 truncate">{course.mentorName}</div>
+                    <div className="text-[11px] text-zinc-500 line-clamp-1">
+                      {course.description || course.mentorName}
+                    </div>
                   </div>
                 </div>
               );
@@ -453,12 +449,25 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               className="bg-white rounded-3xl p-3 border border-zinc-100 shadow-[0_8px_24px_rgba(24,24,27,0.06)] cursor-pointer"
             >
               <div
-                className={`h-32 rounded-2xl ${spotlightEmblem.bg} flex items-center justify-center relative`}
+                className={`h-32 rounded-2xl ${spotlightEmblem.bg} flex items-center justify-center relative overflow-hidden`}
               >
-                <div className="w-12 h-12 rounded-full bg-white shadow-md flex items-center justify-center">
+                {spotlight.thumbnailUrl?.trim() ? (
+                  <img
+                    src={spotlight.thumbnailUrl}
+                    alt={spotlight.title}
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                ) : (
+                  <span
+                    className={`jp-font text-5xl font-extrabold opacity-20 select-none ${spotlightEmblem.accent}`}
+                  >
+                    {(spotlight.thumbnailSymbol ?? '').trim() || spotlightEmblem.kana}
+                  </span>
+                )}
+                <div className="relative z-10 w-12 h-12 rounded-full bg-white/95 shadow-md flex items-center justify-center">
                   <Play className="w-5 h-5 text-zinc-900 ml-0.5 fill-zinc-900" />
                 </div>
-                <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-black/10 rounded-b-2xl overflow-hidden">
+                <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-black/10 rounded-b-2xl overflow-hidden z-10">
                   <div
                     className="h-full bg-[#FFD21E]"
                     style={{ width: `${Math.max(12, getCourseProgress(spotlight))}%` }}
@@ -467,9 +476,9 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               </div>
               <div className="flex items-center gap-3 mt-3 px-1">
                 <div
-                  className={`w-10 h-10 rounded-xl ${spotlightEmblem.bg} ${spotlightEmblem.accent} flex items-center justify-center font-bold text-sm shrink-0`}
+                  className={`w-10 h-10 rounded-xl ${spotlightEmblem.bg} ${spotlightEmblem.accent} flex items-center justify-center font-bold text-xs px-1 truncate shrink-0`}
                 >
-                  {spotlight.level}
+                  {(spotlight.thumbnailLabel ?? '').trim() || spotlight.level}
                 </div>
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium text-zinc-400">Featured Curriculum</div>
@@ -511,7 +520,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
           <div className="space-y-3">
             {filtered.map((course) => {
-              const emblem = LEVEL_EMBLEM[course.level];
               const done = course.lessons.filter((l) => completedLessons[l.id]).length;
               return (
                 <div
@@ -519,19 +527,19 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                   onClick={() => onOpenCourse(course.id)}
                   className="bg-white rounded-3xl p-3.5 border border-zinc-100 shadow-xs flex items-center gap-3.5 cursor-pointer"
                 >
-                  <div
-                    className={`w-20 h-20 rounded-2xl ${emblem.bg} ${emblem.accent} flex flex-col items-center justify-center shrink-0`}
-                  >
-                    <span className="jp-font text-2xl font-extrabold">{emblem.kana}</span>
-                    <span className="text-[10px] font-bold">{course.level}</span>
-                  </div>
+                  <CourseThumbnail course={course} variant="square-md" />
                   <div className="flex-1 min-w-0">
                     <div className="text-[11px] font-semibold text-amber-700">
                       JLPT {course.level}
                     </div>
-                    <h3 className="font-bold text-sm text-zinc-900 line-clamp-2 leading-snug">
+                    <h3 className="font-bold text-sm text-zinc-900 line-clamp-1 leading-snug">
                       {course.title}
                     </h3>
+                    {course.description && (
+                      <p className="text-[11px] text-zinc-500 line-clamp-1 mt-0.5">
+                        {course.description}
+                      </p>
+                    )}
                     <div className="flex items-center justify-between mt-2 gap-2">
                       <span className="text-[11px] font-semibold text-zinc-500 tabular-nums">
                         Unit {done}/{course.lessons.length}
@@ -746,11 +754,13 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   };
 
   // -------------------------------------------------------------------------
-  // Mobile Content Router
+  // Mobile Content Router (Keep-alive after first contact until reload)
   // -------------------------------------------------------------------------
-  const renderContent = () => {
-    if (selectedCourse) {
-      return (
+  const showCourseOverlay = Boolean(selectedCourse);
+
+  const renderContent = () => (
+    <>
+      {selectedCourse && (
         <div className="p-4">
           <CoursePlayer
             course={selectedCourse}
@@ -769,14 +779,18 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             layoutMode="mobile"
           />
         </div>
-      );
-    }
+      )}
 
-    if (activeTab === 'home') return renderMobileHome();
-    if (activeTab === 'courses') return renderMobileCourses();
-    if (activeTab === 'learn') {
-      return (
-        <div className="p-4">
+      {!showCourseOverlay && activeTab === 'home' && renderMobileHome()}
+
+      {visitedTabs.has('courses') && (
+        <div className={!showCourseOverlay && activeTab === 'courses' ? 'block' : 'hidden'}>
+          {renderMobileCourses()}
+        </div>
+      )}
+
+      {visitedTabs.has('learn') && (
+        <div className={!showCourseOverlay && activeTab === 'learn' ? 'p-4 block' : 'hidden'}>
           <LearnLibrary
             masteredKanji={masteredKanji}
             onToggleMastered={onToggleMasteredKanji}
@@ -786,32 +800,33 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             layoutMode="mobile"
           />
         </div>
-      );
-    }
-    if (activeTab === 'games') {
-      return (
-        <div className="p-4">
+      )}
+
+      {visitedTabs.has('games') && (
+        <div className={!showCourseOverlay && activeTab === 'games' ? 'p-4 block' : 'hidden'}>
           <GamesHub
             highScore={stats.duckHighScore}
             masteredKanji={masteredKanji}
             initialGame={gameInitialKind}
+            initialGameNonce={gameNavNonce}
+            isVisible={!showCourseOverlay && activeTab === 'games'}
             onSaveHighScore={onSaveHighScore}
             onToggleMastered={onToggleMasteredKanji}
             onLogStudyMinutes={onLogStudyMinutes}
             layoutMode="mobile"
           />
         </div>
-      );
-    }
-    if (activeTab === 'exams') {
-      return (
-        <div className="p-4">
+      )}
+
+      {visitedTabs.has('exams') && (
+        <div className={!showCourseOverlay && activeTab === 'exams' ? 'p-4 block' : 'hidden'}>
           <JlptExamSimulator onRecordQuizResult={onRecordQuizResult} layoutMode="mobile" />
         </div>
-      );
-    }
-    return renderMobileProfile();
-  };
+      )}
+
+      {!showCourseOverlay && activeTab === 'profile' && renderMobileProfile()}
+    </>
+  );
 
   const navBar = (
     <nav
@@ -835,7 +850,10 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
       <button
         type="button"
-        onClick={() => openLearnSection('hub')}
+        onClick={() => {
+          onOpenCourse(null);
+          onChangeTab('learn');
+        }}
         className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
           activeTab === 'learn' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
         }`}
@@ -861,7 +879,10 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
       <button
         type="button"
-        onClick={() => openGamesSection('hub')}
+        onClick={() => {
+          onOpenCourse(null);
+          onChangeTab('games');
+        }}
         className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
           activeTab === 'games' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
         }`}

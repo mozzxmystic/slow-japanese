@@ -274,182 +274,147 @@ function LMSApp() {
     setAppTheme((prev) => next || (prev === 'yellow' ? 'blue' : 'yellow'));
   }, []);
 
-  // Separated Creator CMS Studio
-  if (workspaceMode === 'studio') {
-    return (
-      <CmsStudioDashboard
-        user={user}
-        openJlptCourses={openJlptCourses}
-        customCourses={customCourses}
-        initialTarget={studioTarget}
-        onRefreshCustomCourses={refreshCustomCourses}
-        onSignIn={signInWithGoogle}
-        onExitStudio={() => {
-          setStudioTarget(null);
-          setWorkspaceMode('student');
-        }}
-        onPreviewCourse={(cid) => {
-          setStudioTarget(null);
-          setWorkspaceMode('student');
-          setDesktopTab('mycourses');
-          setOpenCourseId(cid);
-        }}
-      />
-    );
-  }
-
-  // Real Mobile Viewport (< 768px) -> Native Mobile App Shell
-  if (isSmallScreen) {
-    return (
-      <>
-        {showSplash && (
-          <SplashScreen
-            onFinish={() => setShowSplash(false)}
-            appTheme={appTheme}
-          />
-        )}
-        <MobileAppShell
-          user={user}
-          meta={meta}
-          allCourses={allCourses}
-          curriculumLoading={curriculumLoading}
-          curriculumError={curriculumError}
-          stats={stats}
-          masteredKanji={masteredKanji}
-          completedLessons={completedLessons}
-          bookmarks={bookmarks}
-          activeTab={desktopToMobileTab(desktopTab)}
-          openCourseId={openCourseId}
+  const studentShell = isSmallScreen ? (
+    <>
+      {showSplash && (
+        <SplashScreen
+          onFinish={() => setShowSplash(false)}
           appTheme={appTheme}
-          onChangeTab={(mTab) => setDesktopTab(mobileToDesktopTab(mTab))}
-          onOpenCourse={setOpenCourseId}
-          onToggleBookmark={handleToggleBookmark}
-          onToggleLessonComplete={handleToggleLessonComplete}
-          onToggleMasteredKanji={handleToggleMasteredKanji}
-          onLogStudyMinutes={handleLogStudyMinutes}
-          onSaveHighScore={handleSaveHighScore}
-          onRecordQuizResult={handleRecordQuizResult}
-          onSignIn={signInWithGoogle}
-          onSignOut={signOutUser}
-          onOpenStudio={handleOpenStudio}
-          onChangeTheme={handleToggleTheme}
-          onShowSplash={() => setShowSplash(true)}
         />
-      </>
-    );
-  }
+      )}
+      <MobileAppShell
+        user={user}
+        meta={meta}
+        allCourses={allCourses}
+        curriculumLoading={curriculumLoading}
+        curriculumError={curriculumError}
+        stats={stats}
+        masteredKanji={masteredKanji}
+        completedLessons={completedLessons}
+        bookmarks={bookmarks}
+        activeTab={desktopToMobileTab(desktopTab)}
+        openCourseId={openCourseId}
+        appTheme={appTheme}
+        onChangeTab={(mTab) => setDesktopTab(mobileToDesktopTab(mTab))}
+        onOpenCourse={setOpenCourseId}
+        onToggleBookmark={handleToggleBookmark}
+        onToggleLessonComplete={handleToggleLessonComplete}
+        onToggleMasteredKanji={handleToggleMasteredKanji}
+        onLogStudyMinutes={handleLogStudyMinutes}
+        onSaveHighScore={handleSaveHighScore}
+        onRecordQuizResult={handleRecordQuizResult}
+        onSignIn={signInWithGoogle}
+        onSignOut={signOutUser}
+        onOpenStudio={handleOpenStudio}
+        onChangeTheme={handleToggleTheme}
+        onShowSplash={() => setShowSplash(true)}
+      />
+    </>
+  ) : phonePreview ? (
+    <div className="min-h-screen bg-[#FFF7D6] flex flex-col">
+      <header className="bg-white border-b border-zinc-200 px-6 py-3 flex items-center justify-between gap-4 flex-wrap">
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/assets/aistudio/image_ae216f88_3bf239f6.jpg"
+            alt="yukkuri icon"
+            className="w-8 h-8 rounded-xl object-cover shadow-xs"
+          />
+          <span className="text-base font-extrabold text-zinc-950 whitespace-nowrap shrink-0">
+            {appTheme === 'blue' ? 'yukkuri Mobile' : 'KiiroNihongo Mobile'}
+          </span>
+        </div>
 
-  // Desktop Preview of Dedicated Mobile App
-  if (phonePreview) {
-    return (
-      <div className="min-h-screen bg-[#FFF7D6] flex flex-col">
-        <header className="bg-white border-b border-zinc-200 px-6 py-3 flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/assets/aistudio/image_ae216f88_3bf239f6.jpg"
-              alt="yukkuri icon"
-              className="w-8 h-8 rounded-xl object-cover shadow-xs"
-            />
-            <span className="text-base font-extrabold text-zinc-950 whitespace-nowrap shrink-0">
-              {appTheme === 'blue' ? 'yukkuri Mobile' : 'KiiroNihongo Mobile'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {/* Theme Toggle Pill */}
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 border border-zinc-200 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => handleToggleTheme('yellow')}
-                className={`px-2.5 py-1 rounded-lg transition-colors ${
-                  appTheme === 'yellow' ? 'bg-[#FFD21E] text-zinc-950 shadow-xs' : 'text-zinc-600'
-                }`}
-              >
-                Yellow
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleTheme('blue')}
-                className={`px-2.5 py-1 rounded-lg transition-colors ${
-                  appTheme === 'blue' ? 'bg-blue-600 text-white shadow-xs' : 'text-zinc-600'
-                }`}
-              >
-                Blue
-              </button>
-            </div>
-
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Theme Toggle Pill */}
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 border border-zinc-200 text-xs font-bold">
             <button
               type="button"
-              onClick={() => setShowSplash(true)}
-              className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold whitespace-nowrap shrink-0"
+              onClick={() => handleToggleTheme('yellow')}
+              className={`px-2.5 py-1 rounded-lg transition-colors ${
+                appTheme === 'yellow' ? 'bg-[#FFD21E] text-zinc-950 shadow-xs' : 'text-zinc-600'
+              }`}
             >
-              Play Splash
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPhonePreview(false)}
-              className="px-4 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Monitor className="w-4 h-4" />
-              <span>PC / Tablet View</span>
+              Yellow
             </button>
             <button
               type="button"
-              onClick={() => handleOpenStudio()}
-              className="px-4 py-2 rounded-xl bg-zinc-950 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              onClick={() => handleToggleTheme('blue')}
+              className={`px-2.5 py-1 rounded-lg transition-colors ${
+                appTheme === 'blue' ? 'bg-blue-600 text-white shadow-xs' : 'text-zinc-600'
+              }`}
             >
-              <PenSquare className="w-4 h-4" />
-              <span>CMS Studio</span>
+              Blue
             </button>
           </div>
-        </header>
 
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="w-[390px] h-[780px] rounded-[2.75rem] border-[9px] border-zinc-950 shadow-2xl overflow-hidden relative bg-[#FAF9F5]">
-            {showSplash && (
-              <SplashScreen
-                onFinish={() => setShowSplash(false)}
-                appTheme={appTheme}
-                isEmbeddedPreview={true}
-              />
-            )}
-            <MobileAppShell
-              user={user}
-              meta={meta}
-              allCourses={allCourses}
-              curriculumLoading={curriculumLoading}
-              curriculumError={curriculumError}
-              stats={stats}
-              masteredKanji={masteredKanji}
-              completedLessons={completedLessons}
-              bookmarks={bookmarks}
-              activeTab={desktopToMobileTab(desktopTab)}
-              openCourseId={openCourseId}
+          <button
+            type="button"
+            onClick={() => setShowSplash(true)}
+            className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold whitespace-nowrap shrink-0"
+          >
+            Play Splash
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPhonePreview(false)}
+            className="px-4 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Monitor className="w-4 h-4" />
+            <span>PC / Tablet View</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleOpenStudio()}
+            className="px-4 py-2 rounded-xl bg-zinc-950 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <PenSquare className="w-4 h-4" />
+            <span>CMS Studio</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="w-[390px] h-[780px] rounded-[2.75rem] border-[9px] border-zinc-950 shadow-2xl overflow-hidden relative bg-[#FAF9F5]">
+          {showSplash && (
+            <SplashScreen
+              onFinish={() => setShowSplash(false)}
               appTheme={appTheme}
-              onChangeTab={(mTab) => setDesktopTab(mobileToDesktopTab(mTab))}
-              onOpenCourse={setOpenCourseId}
-              onToggleBookmark={handleToggleBookmark}
-              onToggleLessonComplete={handleToggleLessonComplete}
-              onToggleMasteredKanji={handleToggleMasteredKanji}
-              onLogStudyMinutes={handleLogStudyMinutes}
-              onSaveHighScore={handleSaveHighScore}
-              onRecordQuizResult={handleRecordQuizResult}
-              onSignIn={signInWithGoogle}
-              onSignOut={signOutUser}
-              onOpenStudio={handleOpenStudio}
-              onChangeTheme={handleToggleTheme}
-              onShowSplash={() => setShowSplash(true)}
               isEmbeddedPreview={true}
             />
-          </div>
+          )}
+          <MobileAppShell
+            user={user}
+            meta={meta}
+            allCourses={allCourses}
+            curriculumLoading={curriculumLoading}
+            curriculumError={curriculumError}
+            stats={stats}
+            masteredKanji={masteredKanji}
+            completedLessons={completedLessons}
+            bookmarks={bookmarks}
+            activeTab={desktopToMobileTab(desktopTab)}
+            openCourseId={openCourseId}
+            appTheme={appTheme}
+            onChangeTab={(mTab) => setDesktopTab(mobileToDesktopTab(mTab))}
+            onOpenCourse={setOpenCourseId}
+            onToggleBookmark={handleToggleBookmark}
+            onToggleLessonComplete={handleToggleLessonComplete}
+            onToggleMasteredKanji={handleToggleMasteredKanji}
+            onLogStudyMinutes={handleLogStudyMinutes}
+            onSaveHighScore={handleSaveHighScore}
+            onRecordQuizResult={handleRecordQuizResult}
+            onSignIn={signInWithGoogle}
+            onSignOut={signOutUser}
+            onOpenStudio={handleOpenStudio}
+            onChangeTheme={handleToggleTheme}
+            onShowSplash={() => setShowSplash(true)}
+            isEmbeddedPreview={true}
+          />
         </div>
       </div>
-    );
-  }
-
-  // Dedicated PC & Tablet Workspace
-  return (
+    </div>
+  ) : (
     <>
       {showSplash && (
         <SplashScreen
@@ -485,6 +450,34 @@ function LMSApp() {
         onChangeTheme={handleToggleTheme}
         onShowSplash={() => setShowSplash(true)}
       />
+    </>
+  );
+
+  return (
+    <>
+      {workspaceMode === 'studio' && (
+        <CmsStudioDashboard
+          user={user}
+          openJlptCourses={openJlptCourses}
+          customCourses={customCourses}
+          initialTarget={studioTarget}
+          onRefreshCustomCourses={refreshCustomCourses}
+          onSignIn={signInWithGoogle}
+          onExitStudio={() => {
+            setStudioTarget(null);
+            setWorkspaceMode('student');
+          }}
+          onPreviewCourse={(cid) => {
+            setStudioTarget(null);
+            setWorkspaceMode('student');
+            setDesktopTab('mycourses');
+            setOpenCourseId(cid);
+          }}
+        />
+      )}
+      <div className={workspaceMode === 'studio' ? 'hidden' : 'block'}>
+        {studentShell}
+      </div>
     </>
   );
 }

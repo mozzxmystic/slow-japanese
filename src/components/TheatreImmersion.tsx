@@ -11,7 +11,15 @@ import {
   X,
 } from 'lucide-react';
 import { openSourceApi } from '../services/openSourceApi';
-import type { JlptLevel, KanjiEntry, TheatreCue, TheatreTranscriptResponse } from '../types/lms';
+import type {
+  JlptLevel,
+  JukugoEntry,
+  KanjiEntry,
+  OpenJlptVocabItem,
+  TheatreCategory,
+  TheatreCue,
+  TheatreTranscriptResponse,
+} from '../types/lms';
 import { speakJapanese } from '../utils/japanese';
 import { LetterTracing } from './LetterTracing';
 
@@ -20,7 +28,36 @@ interface TheatreImmersionProps {
   onToggleMastered: (kanji: string, level: JlptLevel) => void;
   onLogStudyMinutes?: (mins: number) => void;
   layoutMode?: 'mobile' | 'desktop';
+  isActive?: boolean;
 }
+
+interface TheatreSessionMemory {
+  youtubeUrl: string;
+  category: TheatreCategory;
+  showCustomSubs: boolean;
+  customSubtitles: string;
+  transcript: TheatreTranscriptResponse | null;
+  currentTime: number;
+  syncOffsetSec: number;
+  showRomaji: boolean;
+  showEnglish: boolean;
+  autoScroll: boolean;
+}
+
+// Preserves the active Theatre session across navigation, close-to-hub, or preview switches
+// until the user reloads or closes the browser tab.
+let theatreMemory: TheatreSessionMemory = {
+  youtubeUrl: '',
+  category: 'auto',
+  showCustomSubs: false,
+  customSubtitles: '',
+  transcript: null,
+  currentTime: 0,
+  syncOffsetSec: 0,
+  showRomaji: true,
+  showEnglish: true,
+  autoScroll: true,
+};
 
 declare global {
   interface Window {
@@ -76,41 +113,115 @@ function formatTime(sec: number): string {
   return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
+const KANJI_CHAR_RE = /[\u4e00-\u9faf\u3400-\u4dbf]/;
+const KANJI_RUN_SPLIT_RE = /([\u4e00-\u9faf\u3400-\u4dbf]+)/g;
+
 export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
   masteredKanji,
   onToggleMastered,
   onLogStudyMinutes,
   layoutMode = 'desktop',
+  isActive = true,
 }) => {
   const isMobile = layoutMode === 'mobile';
   const playerMountId = useId().replace(/:/g, '_');
   const playerRef = useRef<InstanceType<NonNullable<typeof window.YT>['Player']> | null>(null);
+  const transcriptListRef = useRef<HTMLDivElement | null>(null);
   const activeCueRef = useRef<HTMLDivElement | null>(null);
+  const resumeTimeRef = useRef<number>(theatreMemory.currentTime);
 
-  const [youtubeUrl, setYoutubeUrl] = useState('');
-  const [showCustomSubs, setShowCustomSubs] = useState(false);
-  const [customSubtitles, setCustomSubtitles] = useState('');
+  const [youtubeUrl, setYoutubeUrl] = useState(() => theatreMemory.youtubeUrl);
+  const [category, setCategory] = useState<TheatreCategory>(() => theatreMemory.category);
+  const [showCustomSubs, setShowCustomSubs] = useState(() => theatreMemory.showCustomSubs);
+  const [customSubtitles, setCustomSubtitles] = useState(() => theatreMemory.customSubtitles);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [transcript, setTranscript] = useState<TheatreTranscriptResponse | null>(null);
+  const [transcript, setTranscript] = useState<TheatreTranscriptResponse | null>(
+    () => theatreMemory.transcript
+  );
 
-  const [currentTime, setCurrentTime] = useState(0);
-  const [showRomaji, setShowRomaji] = useState(true);
-  const [showEnglish, setShowEnglish] = useState(true);
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [currentTime, setCurrentTime] = useState(() => theatreMemory.currentTime);
+  const [syncOffsetSec, setSyncOffsetSec] = useState(() => theatreMemory.syncOffsetSec);
+  const [showRomaji, setShowRomaji] = useState(() => theatreMemory.showRomaji);
+  const [showEnglish, setShowEnglish] = useState(() => theatreMemory.showEnglish);
+  const [autoScroll, setAutoScroll] = useState(() => theatreMemory.autoScroll);
+  const [showFullTranscript, setShowFullTranscript] = useState(false);
+  const [showChangeUrlBox, setShowChangeUrlBox] = useState(false);
 
-  // Word/Kanji click inspection & stroke tracing subview
+  // Word / Jukugo / Kanji click inspection & stroke tracing subview
+  const [lookupTerm, setLookupTerm] = useState<string>('');
+  const [lookupKanjiChars, setLookupKanjiChars] = useState<string[]>([]);
+  const [lookupSelectedChar, setLookupSelectedChar] = useState<string>('');
+  const [lookupJukugo, setLookupJukugo] = useState<(JukugoEntry & { exactMatch?: boolean })[]>([]);
+  const [lookupVocab, setLookupVocab] = useState<OpenJlptVocabItem[]>([]);
   const [lookupKanji, setLookupKanji] = useState<KanjiEntry | null>(null);
-  const [lookupChar, setLookupChar] = useState<string>('');
   const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupCharLoading, setLookupCharLoading] = useState(false);
   const [tracingChar, setTracingChar] = useState<string | null>(null);
+
+  // Sync state continuously to in-memory session so it survives closing Theatre or changing tabs
+  useEffect(() => {
+    theatreMemory = {
+      youtubeUrl,
+      category,
+      showCustomSubs,
+      customSubtitles,
+      transcript,
+      currentTime,
+      syncOffsetSec,
+      showRomaji,
+      showEnglish,
+      autoScroll,
+    };
+  }, [
+    youtubeUrl,
+    category,
+    showCustomSubs,
+    customSubtitles,
+    transcript,
+    currentTime,
+    syncOffsetSec,
+    showRomaji,
+    showEnglish,
+    autoScroll,
+  ]);
+
+  // Pause video gently when user leaves Theatre without destroying the loaded session
+  useEffect(() => {
+    if (!isActive && playerRef.current) {
+      try {
+        playerRef.current.pauseVideo();
+      } catch {
+        // ignore if player not ready
+      }
+    }
+  }, [isActive]);
 
   // Initialize YouTube player whenever transcript.videoId changes
   useEffect(() => {
     if (!transcript?.videoId) return;
     let cancelled = false;
     let pollTimer: number | null = null;
+
+    const readPlayerTime = () => {
+      try {
+        const t = playerRef.current?.getCurrentTime?.();
+        if (typeof t === 'number' && !Number.isNaN(t)) {
+          if (Math.abs(t - resumeTimeRef.current) >= 0.04) {
+            resumeTimeRef.current = t;
+            setCurrentTime(t);
+          }
+        }
+      } catch {
+        // ignore when player not ready
+      }
+    };
+
+    const ensurePolling = () => {
+      if (pollTimer !== null || cancelled) return;
+      pollTimer = window.setInterval(readPlayerTime, 80);
+    };
 
     loadYoutubeIframeApi().then(() => {
       if (cancelled || !window.YT?.Player) return;
@@ -133,16 +244,20 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
         events: {
           onReady: () => {
             if (cancelled) return;
-            pollTimer = window.setInterval(() => {
+            if (resumeTimeRef.current > 1) {
               try {
-                const t = playerRef.current?.getCurrentTime();
-                if (typeof t === 'number' && !Number.isNaN(t)) {
-                  setCurrentTime(t);
-                }
+                playerRef.current?.seekTo(resumeTimeRef.current, true);
               } catch {
-                // ignore when unmounted
+                // ignore seek on restore
               }
-            }, 180);
+            }
+            readPlayerTime();
+            ensurePolling();
+          },
+          onStateChange: () => {
+            if (cancelled) return;
+            readPlayerTime();
+            ensurePolling();
           },
         },
       });
@@ -162,26 +277,44 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     };
   }, [transcript?.videoId, playerMountId]);
 
+  const effectiveTime = Math.max(0, currentTime + syncOffsetSec);
+
   const activeCueIndex = useMemo(() => {
-    if (!transcript?.cues.length) return -1;
-    const idx = transcript.cues.findIndex(
-      (c) => currentTime >= c.startSec && currentTime <= c.endSec + 0.3
-    );
-    if (idx !== -1) return idx;
-    // Fallback to most recent cue before currentTime
+    const cues = transcript?.cues;
+    if (!cues?.length) return -1;
     let latest = -1;
-    for (let i = 0; i < transcript.cues.length; i++) {
-      if (transcript.cues[i].startSec <= currentTime) latest = i;
-      else break;
+    for (let i = 0; i < cues.length; i++) {
+      if (cues[i].startSec <= effectiveTime + 0.05) {
+        latest = i;
+      } else {
+        break;
+      }
+    }
+    if (latest === -1) return -1;
+    // Clear out stale lines during long instrumental/silent gaps (> 3.5s after cue end)
+    if (effectiveTime > cues[latest].endSec + 3.5) {
+      return -1;
     }
     return latest;
-  }, [transcript, currentTime]);
+  }, [transcript, effectiveTime]);
+
+  const upcomingCueIndex = useMemo(() => {
+    const cues = transcript?.cues;
+    if (!cues?.length) return -1;
+    const idx = cues.findIndex((c) => c.startSec > effectiveTime + 0.05);
+    return idx >= 0 ? idx : cues.length - 1;
+  }, [transcript, effectiveTime]);
 
   useEffect(() => {
-    if (autoScroll && activeCueRef.current) {
-      activeCueRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-  }, [activeCueIndex, autoScroll]);
+    if (!isActive || !showFullTranscript || !autoScroll) return;
+    const container = transcriptListRef.current;
+    const el = activeCueRef.current;
+    if (!container || !el) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    const targetTop = container.scrollTop + (eRect.top - cRect.top) - 4;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+  }, [activeCueIndex, autoScroll, isActive, showFullTranscript]);
 
   const handleLoadVideo = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -191,15 +324,20 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     }
     setLoading(true);
     setErrorMsg('');
+    setLookupTerm('');
     setLookupKanji(null);
-    setLookupChar('');
     try {
       const data = await openSourceApi.transcribeTheatreVideo(
         youtubeUrl,
-        showCustomSubs ? customSubtitles : undefined
+        showCustomSubs ? customSubtitles : undefined,
+        category
       );
+      resumeTimeRef.current = 0;
       setTranscript(data);
       setCurrentTime(0);
+      setSyncOffsetSec(0);
+      setShowFullTranscript(false);
+      setShowChangeUrlBox(false);
       if (onLogStudyMinutes) onLogStudyMinutes(2);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load video transcript.';
@@ -216,53 +354,98 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
   };
 
   const handleSeekCue = (cue: TheatreCue) => {
-    setCurrentTime(cue.startSec);
+    const targetPlayerTime = Math.max(0, cue.startSec - syncOffsetSec);
+    resumeTimeRef.current = targetPlayerTime;
+    setCurrentTime(targetPlayerTime);
     try {
-      playerRef.current?.seekTo(cue.startSec, true);
+      playerRef.current?.seekTo(targetPlayerTime, true);
       playerRef.current?.playVideo();
     } catch {
       // player may still be initializing
     }
   };
 
-  const handleInspectKanji = async (ch: string) => {
+  const loadSingleKanjiDetail = async (ch: string) => {
+    setLookupSelectedChar(ch);
+    setLookupCharLoading(true);
+    try {
+      const detail = await openSourceApi.getKanjiDetail(ch);
+      setLookupKanji(detail);
+    } catch {
+      setLookupKanji(null);
+    } finally {
+      setLookupCharLoading(false);
+    }
+  };
+
+  const handleInspectTerm = async (rawTerm: string) => {
+    const trimmed = rawTerm.trim();
+    if (!trimmed) return;
+
     try {
       playerRef.current?.pauseVideo();
     } catch {
       // ignore
     }
-    setLookupChar(ch);
-    setLookupLoading(true);
+
+    const kanjiChars = Array.from(trimmed).filter((c) => KANJI_CHAR_RE.test(c));
+    const uniqueKanji = Array.from(new Set(kanjiChars));
+    const primaryKanjiRun = trimmed.match(/[\u4e00-\u9faf\u3400-\u4dbf]+/)?.[0] || trimmed;
+    const isCompound = kanjiChars.length > 1 || Array.from(trimmed).length > 1;
+
+    setLookupTerm(trimmed);
+    setLookupKanjiChars(uniqueKanji);
+    setLookupSelectedChar(uniqueKanji[0] || '');
+    setLookupJukugo([]);
+    setLookupVocab([]);
     setLookupKanji(null);
+    setLookupLoading(true);
+    speakJapanese(trimmed);
+
     try {
-      const detail = await openSourceApi.getKanjiDetail(ch);
-      setLookupKanji(detail);
-      speakJapanese(
-        detail.kunReadings[0]?.kana.replace(/[.-]/g, '') || detail.onReadings[0]?.kana || ch
-      );
-    } catch {
-      setLookupKanji(null);
+      const [jukugoRes, vocabRes, detailRes] = await Promise.all([
+        uniqueKanji.length > 0
+          ? openSourceApi.getJukugo(primaryKanjiRun).catch(() => ({ items: [] }))
+          : Promise.resolve({ items: [] }),
+        isCompound
+          ? openSourceApi.getVocab('ALL', primaryKanjiRun, 8, 0).catch(() => ({ items: [] }))
+          : Promise.resolve({ items: [] }),
+        uniqueKanji[0]
+          ? openSourceApi.getKanjiDetail(uniqueKanji[0]).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      setLookupJukugo(jukugoRes.items || []);
+      setLookupVocab(vocabRes.items || []);
+      setLookupKanji(detailRes);
     } finally {
       setLookupLoading(false);
     }
   };
 
+  // Group contiguous Kanji characters (e.g. "市役所職員", "帰宅") into a single clickable Jukugo run
   const renderInteractiveJapaneseLine = (text: string) => {
-    return Array.from(text).map((ch, idx) => {
-      const isKanji = /[\u4e00-\u9faf\u3400-\u4dbf]/.test(ch);
-      if (!isKanji) return <span key={idx}>{ch}</span>;
+    const segments = text.split(KANJI_RUN_SPLIT_RE).filter(Boolean);
+    return segments.map((seg, idx) => {
+      const isKanjiRun = KANJI_CHAR_RE.test(seg);
+      if (!isKanjiRun) return <span key={idx}>{seg}</span>;
+      const isMulti = Array.from(seg).length > 1;
       return (
         <button
           key={idx}
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            void handleInspectKanji(ch);
+            void handleInspectTerm(seg);
           }}
-          title={`Inspect kanji 「${ch}」`}
+          title={
+            isMulti
+              ? `Inspect Jukugo / compound 「${seg}」`
+              : `Inspect kanji 「${seg}」`
+          }
           className="underline decoration-[#FFD21E] decoration-2 underline-offset-4 hover:bg-[#FFF7D6] rounded px-0.5 transition-colors font-extrabold text-zinc-950"
         >
-          {ch}
+          {seg}
         </button>
       );
     });
@@ -281,91 +464,138 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
   }
 
   const activeCue = activeCueIndex >= 0 && transcript ? transcript.cues[activeCueIndex] : null;
+  const upcomingCue =
+    !activeCue && upcomingCueIndex >= 0 && transcript ? transcript.cues[upcomingCueIndex] : null;
+  const displayCue = activeCue || upcomingCue;
+  const isShowingUpcoming = !activeCue && Boolean(upcomingCue);
   const isMastered = lookupKanji ? masteredKanji.includes(lookupKanji.kanji) : false;
 
-  return (
-    <div className="space-y-4">
-      {/* Header + YouTube Link Loader */}
-      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3.5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-extrabold uppercase tracking-wide">
-              <Sparkles className="w-3 h-3" />
-              <span>Video Immersion · New</span>
-            </div>
-            <h2 className="text-base sm:text-lg font-extrabold text-zinc-950 mt-1 flex items-center gap-2">
-              <Clapperboard className="w-5 h-5 text-amber-600" />
-              <span>Japanese Theatre</span>
-            </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Paste a single Japanese anime episode or YouTube clip link (Japanese dub supported even without CC!). Tap any kanji in a line to pause and inspect it.
-            </p>
+  const renderUrlLoaderBox = (isSwitchBox: boolean) => (
+    <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3">
+      {!isSwitchBox ? (
+        <div>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-extrabold uppercase tracking-wide">
+            <Sparkles className="w-3 h-3" />
+            <span>Video Immersion · New</span>
           </div>
+          <h2 className="text-base sm:text-lg font-extrabold text-zinc-950 mt-1 flex items-center gap-2">
+            <Clapperboard className="w-5 h-5 text-amber-600" />
+            <span>Japanese Theatre</span>
+          </h2>
+          <p className="text-xs text-zinc-500 mt-0.5">
+            Paste a Japanese song, anime episode, or podcast YouTube link. Songs sync with official Lyrics API; anime &amp; video dubs use Gemini 3.5 Flash Lite.
+          </p>
         </div>
-
-        <form onSubmit={(e) => void handleLoadVideo(e)} className="flex flex-col sm:flex-row gap-2">
-          <input
-            value={youtubeUrl}
-            onChange={(e) => setYoutubeUrl(e.target.value)}
-            placeholder="Paste YouTube episode/clip URL (https://youtu.be/...)"
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-medium outline-none focus:border-zinc-900"
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            className="px-4 py-2.5 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-950 text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-            <span>{loading ? 'Transcribing audio...' : 'Load & Transcribe'}</span>
-          </button>
-        </form>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-zinc-900 flex items-center gap-1.5">
+            <Clapperboard className="w-4 h-4 text-amber-600" />
+            <span>Switch Song or Video</span>
+          </span>
           <button
             type="button"
-            onClick={() => setShowCustomSubs((v) => !v)}
-            className="text-zinc-600 hover:text-zinc-950 font-semibold flex items-center gap-1"
+            onClick={() => setShowChangeUrlBox(false)}
+            className="text-xs font-bold text-zinc-500 hover:text-zinc-950 px-2.5 py-1 rounded-lg bg-zinc-100"
           >
-            <FileText className="w-3.5 h-3.5" />
-            <span>{showCustomSubs ? 'Hide custom SRT/VTT box' : 'Paste custom SRT / VTT / lines (optional)'}</span>
+            Cancel
           </button>
-          <span className="text-zinc-400">Direct Japanese audio + CC transcription</span>
         </div>
+      )}
 
-        {showCustomSubs && (
-          <textarea
-            value={customSubtitles}
-            onChange={(e) => setCustomSubtitles(e.target.value)}
-            rows={4}
-            placeholder="Paste .srt, .vtt, or Japanese/English lines here if the YouTube video has no CC track..."
-            className="w-full p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-mono outline-none focus:border-zinc-900"
-          />
-        )}
-
-        {errorMsg && (
-          <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-700">
-            {errorMsg}
-          </div>
-        )}
+      {/* Category Switch: Auto / Music (Lyrics API) / Movie & Anime (Gemini 3.5 Flash) */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {(
+          [
+            { id: 'auto', label: 'Auto Detect' },
+            { id: 'music', label: 'Music / Song (Lyrics API)' },
+            { id: 'video', label: 'Anime / Movie / Podcast (Gemini)' },
+          ] as { id: TheatreCategory; label: string }[]
+        ).map((cat) => (
+          <button
+            key={cat.id}
+            type="button"
+            onClick={() => setCategory(cat.id)}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+              category === cat.id
+                ? 'bg-zinc-950 border-zinc-950 text-white'
+                : 'bg-[#FAF9F5] border-zinc-200 text-zinc-600 hover:border-zinc-400'
+            }`}
+          >
+            {cat.label}
+          </button>
+        ))}
       </div>
 
-      {/* Player + Synchronized Live Subtitle & Running Transcript */}
-      {transcript ? (
-        <div className="space-y-4">
-          {/* Embedded Cinema Player */}
+      <form onSubmit={(e) => void handleLoadVideo(e)} className="flex flex-col sm:flex-row gap-2">
+        <input
+          value={youtubeUrl}
+          onChange={(e) => setYoutubeUrl(e.target.value)}
+          placeholder="Paste YouTube song/episode URL (https://youtu.be/...)"
+          className="flex-1 px-3.5 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-medium outline-none focus:border-zinc-900"
+        />
+        <button
+          type="submit"
+          disabled={loading}
+          className="px-4 py-2.5 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-950 text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60"
+        >
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+          <span>{loading ? 'Loading...' : 'Load & Transcribe'}</span>
+        </button>
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <button
+          type="button"
+          onClick={() => setShowCustomSubs((v) => !v)}
+          className="text-zinc-600 hover:text-zinc-950 font-semibold flex items-center gap-1"
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>{showCustomSubs ? 'Hide custom SRT/VTT box' : 'Paste custom SRT / VTT (optional)'}</span>
+        </button>
+      </div>
+
+      {showCustomSubs && (
+        <textarea
+          value={customSubtitles}
+          onChange={(e) => setCustomSubtitles(e.target.value)}
+          rows={3}
+          placeholder="Paste .srt, .vtt, or lines here..."
+          className="w-full p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-mono outline-none focus:border-zinc-900"
+        />
+      )}
+
+      {errorMsg && (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-700">
+          {errorMsg}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-3">
+      {/* Before any video is loaded, show only the loader card (Ready for Immersion section removed) */}
+      {!transcript && renderUrlLoaderBox(false)}
+
+      {/* Once loaded: Player + Single/Scrollable Subtitle Switch right at the top, URL switcher tucked UNDER */}
+      {transcript && (
+        <div className="space-y-3">
           <div className="bg-zinc-950 rounded-3xl overflow-hidden border border-zinc-800 shadow-lg">
+            {/* Embedded Cinema Player */}
             <div className="aspect-video w-full bg-black">
               <div id={playerMountId} className="w-full h-full" />
             </div>
 
-            {/* Live Active Subtitle Stage */}
-            <div className="p-4 sm:p-5 bg-white border-t border-zinc-200 space-y-2">
+            {/* Unified Subtitle Stage (Single Live Card <-> Scrollable Full List Switch) */}
+            <div className="p-3.5 sm:p-4 bg-white border-t border-zinc-200 space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
                 <span className="font-bold text-zinc-800 truncate">{transcript.title}</span>
                 <span className="shrink-0 font-mono tabular-nums">
                   {formatTime(currentTime)} ·{' '}
-                  {transcript.captionSource === 'gemini-video'
-                    ? 'AI Audio Dub'
+                  {transcript.captionSource === 'lrclib-lyrics'
+                    ? 'Lyrics API'
+                    : transcript.captionSource === 'gemini-video'
+                    ? 'Gemini 3.5'
                     : transcript.captionSource === 'youtube-ja'
                     ? 'JA CC'
                     : transcript.captionSource === 'youtube-translated'
@@ -374,55 +604,112 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                 </span>
               </div>
 
-              {activeCue ? (
-                <div className="rounded-2xl bg-[#FAF9F5] border border-zinc-200 p-3.5 space-y-1.5">
-                  <div className="jp-font text-base sm:text-lg font-bold text-zinc-950 leading-relaxed">
-                    {renderInteractiveJapaneseLine(activeCue.ja)}
-                  </div>
-                  {showRomaji && activeCue.romaji && (
-                    <div className="text-xs font-semibold text-amber-700">{activeCue.romaji}</div>
-                  )}
-                  {showEnglish && activeCue.en && (
-                    <div className="text-xs sm:text-sm text-zinc-600">{activeCue.en}</div>
-                  )}
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <div className="flex flex-wrap gap-1">
-                      {activeCue.keywords.map((kw) => {
-                        const firstKanji = Array.from(kw).find((c) => /[\u4e00-\u9faf]/.test(c));
-                        return (
+              {/* SWITCH POSITION: Either Single Live Line OR Full Scrollable Transcript */}
+              {!showFullTranscript ? (
+                displayCue ? (
+                  <div className="rounded-2xl bg-[#FAF9F5] border border-zinc-200 p-3.5 space-y-1.5">
+                    {isShowingUpcoming && (
+                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">
+                        Next line at {formatTime(displayCue.startSec)}
+                      </div>
+                    )}
+                    <div className="jp-font text-base sm:text-lg font-bold text-zinc-950 leading-relaxed">
+                      {renderInteractiveJapaneseLine(displayCue.ja)}
+                    </div>
+                    {showRomaji && displayCue.romaji && (
+                      <div className="text-xs font-semibold text-amber-700">{displayCue.romaji}</div>
+                    )}
+                    {showEnglish && displayCue.en && (
+                      <div className="text-xs sm:text-sm text-zinc-600">{displayCue.en}</div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap gap-1">
+                        {displayCue.keywords.map((kw) => (
                           <button
                             key={kw}
                             type="button"
-                            onClick={() => firstKanji && void handleInspectKanji(firstKanji)}
+                            onClick={() => void handleInspectTerm(kw)}
                             className="px-2 py-0.5 rounded-lg bg-white border border-zinc-200 text-[11px] font-bold text-zinc-800 hover:bg-[#FFD21E]"
                           >
                             {kw}
                           </button>
-                        );
-                      })}
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => speakJapanese(displayCue.ja)}
+                        className="p-1.5 rounded-lg bg-[#FFD21E] text-zinc-950 shrink-0"
+                        title="Hear Japanese line"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => speakJapanese(activeCue.ja)}
-                      className="p-1.5 rounded-lg bg-[#FFD21E] text-zinc-950 shrink-0"
-                      title="Hear Japanese line"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                    </button>
                   </div>
-                </div>
+                ) : null
               ) : (
-                <div className="rounded-2xl bg-[#FAF9F5] border border-zinc-200 p-3.5 text-xs text-zinc-500 text-center">
-                  Press Play on the video or tap any line below to start synchronized subtitles.
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-500 px-0.5">
+                    <span className="font-bold text-zinc-800">
+                      All Lines ({transcript.cues.length})
+                    </span>
+                    <span>Tap line to jump · Tap kanji to inspect</span>
+                  </div>
+                  <div
+                    ref={transcriptListRef}
+                    className={`space-y-2 overflow-y-auto pr-1 pb-28 ${isMobile ? 'max-h-56' : 'max-h-72'}`}
+                  >
+                    {transcript.cues.map((cue, idx) => {
+                      const isActiveCue = idx === activeCueIndex;
+                      return (
+                        <div
+                          key={cue.id}
+                          ref={isActiveCue ? activeCueRef : null}
+                          onClick={() => handleSeekCue(cue)}
+                          className={`rounded-2xl p-3 border cursor-pointer transition-colors space-y-1 ${
+                            isActiveCue
+                              ? 'bg-[#FFFDF5] border-[#FFD21E] ring-2 ring-[#FFD21E]/30'
+                              : 'bg-[#FAF9F5] border-zinc-200 hover:border-zinc-900'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="jp-font text-sm font-bold text-zinc-950 leading-snug">
+                              {renderInteractiveJapaneseLine(cue.ja)}
+                            </div>
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 font-mono text-[10px] font-bold text-zinc-600 tabular-nums shrink-0">
+                              {formatTime(cue.startSec)}
+                            </span>
+                          </div>
+                          {showRomaji && cue.romaji && (
+                            <div className="text-[11px] font-semibold text-amber-700">{cue.romaji}</div>
+                          )}
+                          {showEnglish && cue.en && (
+                            <div className="text-xs text-zinc-600">{cue.en}</div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-2 pt-1">
+              {/* Unified Controls Strip */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowFullTranscript((v) => !v)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-extrabold border ${
+                    showFullTranscript
+                      ? 'bg-zinc-950 border-zinc-950 text-white'
+                      : 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
+                  }`}
+                >
+                  {showFullTranscript ? 'Hide' : `Show All (${transcript.cues.length})`}
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowRomaji((v) => !v)}
-                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border ${
-                    showRomaji ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950' : 'bg-white border-zinc-200 text-zinc-500'
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                    showRomaji ? 'bg-[#FFF7D6] border-amber-400 text-zinc-950' : 'bg-white border-zinc-200 text-zinc-500'
                   }`}
                 >
                   Romaji
@@ -430,189 +717,326 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowEnglish((v) => !v)}
-                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border ${
-                    showEnglish ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950' : 'bg-white border-zinc-200 text-zinc-500'
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                    showEnglish ? 'bg-[#FFF7D6] border-amber-400 text-zinc-950' : 'bg-white border-zinc-200 text-zinc-500'
                   }`}
                 >
                   English
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setAutoScroll((v) => !v)}
-                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border ${
-                    autoScroll ? 'bg-zinc-950 border-zinc-950 text-white' : 'bg-white border-zinc-200 text-zinc-500'
-                  }`}
-                >
-                  Auto-Scroll
-                </button>
+                {showFullTranscript && (
+                  <button
+                    type="button"
+                    onClick={() => setAutoScroll((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                      autoScroll ? 'bg-zinc-950 border-zinc-950 text-white' : 'bg-white border-zinc-200 text-zinc-500'
+                    }`}
+                  >
+                    Auto-Scroll
+                  </button>
+                )}
+
+                <div className="flex items-center gap-1 ml-auto bg-[#FAF9F5] border border-zinc-200 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-zinc-700">
+                  <button
+                    type="button"
+                    onClick={() => setSyncOffsetSec((s) => s - 1)}
+                    className="px-1.5 py-0.5 rounded hover:bg-zinc-200"
+                    title="Shift subtitles 1s earlier"
+                  >
+                    -1s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncOffsetSec(0)}
+                    className="px-1 text-zinc-500 tabular-nums"
+                    title="Reset subtitle timing offset"
+                  >
+                    Sync {syncOffsetSec >= 0 ? `+${syncOffsetSec}s` : `${syncOffsetSec}s`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncOffsetSec((s) => s + 1)}
+                    className="px-1.5 py-0.5 rounded hover:bg-zinc-200"
+                    title="Shift subtitles 1s later"
+                  >
+                    +1s
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Running Interactive Transcript List */}
-          <div className="bg-white rounded-3xl p-4 border border-zinc-200 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs sm:text-sm font-extrabold text-zinc-900">
-                Running Transcript ({transcript.cues.length} lines)
-              </h3>
-              <span className="text-[11px] text-zinc-500">Tap line to jump · Tap kanji to inspect</span>
+          {/* UNDER the playing video: Change Movie / Song button & expandable URL form */}
+          {!showChangeUrlBox ? (
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setShowChangeUrlBox(true)}
+                className="w-full py-2.5 px-4 rounded-2xl bg-white hover:bg-[#FFFDF5] border border-zinc-200 text-xs font-extrabold text-zinc-800 flex items-center justify-center gap-2 shadow-sm transition-colors"
+              >
+                <Clapperboard className="w-4 h-4 text-amber-600" />
+                <span>Change the Movie / Song</span>
+              </button>
             </div>
-
-            <div className={`space-y-2 overflow-y-auto pr-1 ${isMobile ? 'max-h-72' : 'max-h-96'}`}>
-              {transcript.cues.map((cue, idx) => {
-                const isActive = idx === activeCueIndex;
-                return (
-                  <div
-                    key={cue.id}
-                    ref={isActive ? activeCueRef : null}
-                    onClick={() => handleSeekCue(cue)}
-                    className={`rounded-2xl p-3 border cursor-pointer transition-colors space-y-1 ${
-                      isActive
-                        ? 'bg-[#FFFDF5] border-[#FFD21E] ring-2 ring-[#FFD21E]/30'
-                        : 'bg-[#FAF9F5] border-zinc-200 hover:border-zinc-900'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="jp-font text-sm font-bold text-zinc-950 leading-snug">
-                        {renderInteractiveJapaneseLine(cue.ja)}
-                      </div>
-                      <span className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 font-mono text-[10px] font-bold text-zinc-600 tabular-nums shrink-0">
-                        {formatTime(cue.startSec)}
-                      </span>
-                    </div>
-                    {showRomaji && cue.romaji && (
-                      <div className="text-[11px] font-semibold text-amber-700">{cue.romaji}</div>
-                    )}
-                    {showEnglish && cue.en && (
-                      <div className="text-xs text-zinc-600">{cue.en}</div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="bg-white rounded-3xl p-6 border border-zinc-200 text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-zinc-950 text-[#FFD21E] flex items-center justify-center mx-auto">
-            <Clapperboard className="w-6 h-6" />
-          </div>
-          <div className="text-sm font-extrabold text-zinc-900">Ready for Immersion</div>
-          <p className="text-xs text-zinc-500 max-w-md mx-auto">
-            Drop any Muse Asia or Japanese YouTube link above to start watching with synchronized Japanese + English subtitles and instant click-to-learn kanji cards.
-          </p>
+          ) : (
+            renderUrlLoaderBox(true)
+          )}
         </div>
       )}
 
-      {/* Word / Kanji Lookup Modal */}
-      {lookupChar && (
+      {/* Compound Jukugo + Kanji Lookup Modal */}
+      {lookupTerm && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center p-5 bg-zinc-950/35 backdrop-blur-[2px]"
-          onClick={() => setLookupChar('')}
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-zinc-950/35 backdrop-blur-[2px]"
+          onClick={() => setLookupTerm('')}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white rounded-2xl border-2 border-[#FFD21E] p-4 shadow-2xl max-h-[80vh] overflow-y-auto space-y-3"
+            className="w-full max-w-md bg-white rounded-2xl border-2 border-[#FFD21E] p-4 shadow-2xl max-h-[82vh] overflow-y-auto space-y-3.5"
           >
+            {/* Header */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">
+                  {lookupKanjiChars.length > 1 ? 'Jukugo & Kanji Lookup' : 'Word & Kanji Lookup'}
+                </div>
+                <div className="jp-font text-xl font-extrabold text-zinc-950 break-words">
+                  {lookupTerm}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => speakJapanese(lookupTerm)}
+                  title="Hear full phrase"
+                  className="w-9 h-9 rounded-full bg-[#FFD21E] text-zinc-950 flex items-center justify-center"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLookupTerm('')}
+                  title="Close"
+                  className="w-9 h-9 rounded-full bg-zinc-100 text-zinc-600 flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
             {lookupLoading ? (
               <div className="py-8 flex items-center justify-center gap-2 text-xs font-bold text-zinc-600">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Looking up 「{lookupChar}」...</span>
+                <span>Looking up 「{lookupTerm}」...</span>
               </div>
-            ) : lookupKanji ? (
-              <>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-14 h-14 rounded-2xl bg-[#FFF7D6] border border-amber-300 flex items-center justify-center jp-font text-3xl font-extrabold text-zinc-950 shrink-0">
-                      {lookupKanji.kanji}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-bold text-zinc-400">
-                        JLPT {lookupKanji.level} · {lookupKanji.strokes} strokes
-                      </div>
-                      <div className="text-sm font-extrabold text-zinc-950 leading-snug">
-                        {lookupKanji.meanings.slice(0, 4).join(', ')}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        speakJapanese(
-                          lookupKanji.kunReadings[0]?.kana.replace(/[.-]/g, '') ||
-                            lookupKanji.onReadings[0]?.kana ||
-                            lookupKanji.kanji
-                        )
-                      }
-                      className="w-9 h-9 rounded-full bg-[#FFD21E] text-zinc-950 flex items-center justify-center"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLookupChar('')}
-                      className="w-9 h-9 rounded-full bg-zinc-100 text-zinc-600 flex items-center justify-center"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-xl bg-[#FAF9F5] p-2.5 border border-zinc-200/80">
-                    <div className="text-[10px] font-extrabold text-zinc-500 uppercase">Kun'yomi</div>
-                    <div className="mt-1 font-bold text-zinc-900 jp-font">
-                      {lookupKanji.kunReadings.slice(0, 3).map((r) => r.kana).join('、') || '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-[#FAF9F5] p-2.5 border border-zinc-200/80">
-                    <div className="text-[10px] font-extrabold text-zinc-500 uppercase">On'yomi</div>
-                    <div className="mt-1 font-bold text-zinc-900 jp-font">
-                      {lookupKanji.onReadings.slice(0, 3).map((r) => r.kana).join('、') || '—'}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const c = lookupKanji.kanji;
-                      setLookupChar('');
-                      setTracingChar(c);
-                    }}
-                    className="flex-1 min-h-[38px] px-3 py-2 rounded-xl bg-zinc-950 text-white text-xs font-bold flex items-center justify-center gap-1.5"
-                  >
-                    <PenTool className="w-3.5 h-3.5" />
-                    <span>Trace</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleMastered(lookupKanji.kanji, lookupKanji.level)}
-                    className={`min-h-[38px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
-                      isMastered ? 'bg-emerald-600 text-white' : 'bg-[#FFD21E] text-zinc-950'
-                    }`}
-                  >
-                    {isMastered && <Check className="w-3.5 h-3.5" />}
-                    <span>{isMastered ? 'Learned' : 'Mark Learned'}</span>
-                  </button>
-                </div>
-              </>
             ) : (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-zinc-700">
-                  No KanjiAPI entry found for 「{lookupChar}」.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setLookupChar('')}
-                  className="px-3 py-1.5 rounded-xl bg-zinc-100 text-xs font-bold"
-                >
-                  Close
-                </button>
-              </div>
+              <>
+                {/* Compound Jukugo / OpenJLPT Word Matches */}
+                {(lookupVocab.length > 0 || lookupJukugo.length > 0) && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-extrabold text-zinc-500 uppercase">
+                      {lookupKanjiChars.length > 1 ? 'Compound / Jukugo Matches' : 'Word Matches'}
+                    </div>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                      {lookupVocab.slice(0, 4).map((v) => (
+                        <div
+                          key={v.id}
+                          className="rounded-xl bg-[#FFFDF5] border border-amber-300 px-3 py-2 flex items-start justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-baseline gap-1.5">
+                              <span className="jp-font text-sm font-extrabold text-zinc-950">
+                                {v.word}
+                              </span>
+                              {v.reading && (
+                                <span className="jp-font text-xs font-bold text-amber-700">
+                                  {v.reading}
+                                </span>
+                              )}
+                              {v.romaji && (
+                                <span className="text-[11px] font-semibold text-zinc-500">
+                                  [{v.romaji}]
+                                </span>
+                              )}
+                              <span className="px-1.5 py-0.5 rounded bg-zinc-950 text-white text-[9px] font-bold">
+                                {v.level}
+                              </span>
+                            </div>
+                            <div className="text-xs text-zinc-700 mt-0.5">
+                              {v.meanings.join(', ')}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => speakJapanese(v.reading || v.word)}
+                            className="w-7 h-7 rounded-lg bg-[#FFD21E] text-zinc-950 flex items-center justify-center shrink-0"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+
+                      {lookupJukugo
+                        .filter((j) => !lookupVocab.some((v) => v.word === j.word && v.reading === j.reading))
+                        .slice(0, 6)
+                        .map((j, idx) => (
+                          <div
+                            key={`${j.word}-${j.reading}-${idx}`}
+                            className={`rounded-xl border px-3 py-2 flex items-start justify-between gap-2 ${
+                              j.exactMatch
+                                ? 'bg-[#FFFDF5] border-amber-300'
+                                : 'bg-[#FAF9F5] border-zinc-200'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-baseline gap-1.5">
+                                <span className="jp-font text-sm font-extrabold text-zinc-950">
+                                  {j.word}
+                                </span>
+                                <span className="jp-font text-xs font-bold text-amber-700">
+                                  {j.reading}
+                                </span>
+                                <span className="text-[11px] font-semibold text-zinc-500">
+                                  [{j.romaji}]
+                                </span>
+                              </div>
+                              <div className="text-xs text-zinc-700 mt-0.5 leading-snug">
+                                {j.meaning}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => speakJapanese(j.reading || j.word)}
+                              className="w-7 h-7 rounded-lg bg-white border border-zinc-200 hover:bg-[#FFD21E] text-zinc-800 flex items-center justify-center shrink-0"
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Individual Kanji Character Selector Pills (when multi-kanji) */}
+                {lookupKanjiChars.length > 0 && (
+                  <div className="space-y-2 pt-1 border-t border-zinc-100">
+                    {lookupKanjiChars.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-extrabold uppercase text-zinc-400">
+                          Kanji in phrase:
+                        </span>
+                        {lookupKanjiChars.map((ch) => {
+                          const active = lookupSelectedChar === ch;
+                          const learned = masteredKanji.includes(ch);
+                          return (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => void loadSingleKanjiDetail(ch)}
+                              className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold jp-font flex items-center gap-1 transition-colors ${
+                                active
+                                  ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
+                                  : 'bg-[#FAF9F5] border-zinc-200 text-zinc-800 hover:border-zinc-900'
+                              }`}
+                            >
+                              <span>{ch}</span>
+                              {learned && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {lookupCharLoading ? (
+                      <div className="py-4 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Loading 「{lookupSelectedChar}」...</span>
+                      </div>
+                    ) : lookupKanji ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-12 h-12 rounded-2xl bg-[#FFF7D6] border border-amber-300 flex items-center justify-center jp-font text-2xl font-extrabold text-zinc-950 shrink-0">
+                              {lookupKanji.kanji}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-bold text-zinc-400">
+                                JLPT {lookupKanji.level} · {lookupKanji.strokes} strokes
+                              </div>
+                              <div className="text-xs sm:text-sm font-extrabold text-zinc-950 leading-snug">
+                                {lookupKanji.meanings.slice(0, 4).join(', ')}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakJapanese(
+                                lookupKanji.kunReadings[0]?.kana.replace(/[.-]/g, '') ||
+                                  lookupKanji.onReadings[0]?.kana ||
+                                  lookupKanji.kanji
+                              )
+                            }
+                            className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-[#FFD21E] text-zinc-800 flex items-center justify-center shrink-0"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="rounded-xl bg-[#FAF9F5] p-2.5 border border-zinc-200/80">
+                            <div className="text-[10px] font-extrabold text-zinc-500 uppercase">
+                              Kun'yomi
+                            </div>
+                            <div className="mt-1 font-bold text-zinc-900 jp-font">
+                              {lookupKanji.kunReadings.slice(0, 3).map((r) => r.kana).join('、') || '—'}
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-[#FAF9F5] p-2.5 border border-zinc-200/80">
+                            <div className="text-[10px] font-extrabold text-zinc-500 uppercase">
+                              On'yomi
+                            </div>
+                            <div className="mt-1 font-bold text-zinc-900 jp-font">
+                              {lookupKanji.onReadings.slice(0, 3).map((r) => r.kana).join('、') || '—'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const c = lookupKanji.kanji;
+                              setLookupTerm('');
+                              setTracingChar(c);
+                            }}
+                            className="flex-1 min-h-[38px] px-3 py-2 rounded-xl bg-zinc-950 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                          >
+                            <PenTool className="w-3.5 h-3.5" />
+                            <span>Trace</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleMastered(lookupKanji.kanji, lookupKanji.level)}
+                            className={`min-h-[38px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${
+                              isMastered ? 'bg-emerald-600 text-white' : 'bg-[#FFD21E] text-zinc-950'
+                            }`}
+                          >
+                            {isMastered && <Check className="w-3.5 h-3.5" />}
+                            <span>{isMastered ? 'Learned' : 'Mark Learned'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-zinc-500">
+                        No individual KanjiAPI entry found for 「{lookupSelectedChar}」.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

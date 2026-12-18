@@ -12,6 +12,8 @@ interface GamesHubProps {
   highScore: number;
   masteredKanji: string[];
   initialGame?: GameKind;
+  initialGameNonce?: number;
+  isVisible?: boolean;
   onSaveHighScore: (score: number) => void;
   onToggleMastered: (kanji: string, level: JlptLevel) => void;
   onLogStudyMinutes: (mins: number) => void;
@@ -317,6 +319,8 @@ export const GamesHub: React.FC<GamesHubProps> = ({
   highScore,
   masteredKanji,
   initialGame = 'hub',
+  initialGameNonce = 0,
+  isVisible = true,
   onSaveHighScore,
   onToggleMastered,
   onLogStudyMinutes,
@@ -324,10 +328,78 @@ export const GamesHub: React.FC<GamesHubProps> = ({
 }) => {
   const isMobile = layoutMode === 'mobile';
   const [activeGame, setActiveGame] = useState<GameKind>(initialGame);
+  const [visitedGames, setVisitedGames] = useState<Set<GameKind>>(() =>
+    initialGame !== 'hub' ? new Set([initialGame]) : new Set()
+  );
 
   useEffect(() => {
+    if (initialGameNonce === 0 && initialGame === 'hub') return;
     setActiveGame(initialGame);
-  }, [initialGame]);
+    if (initialGame !== 'hub') {
+      setVisitedGames((prev) => {
+        if (prev.has(initialGame)) return prev;
+        const next = new Set(prev);
+        next.add(initialGame);
+        return next;
+      });
+    }
+  }, [initialGame, initialGameNonce]);
+
+  const selectGame = (kind: GameKind) => {
+    setActiveGame(kind);
+    if (kind !== 'hub') {
+      setVisitedGames((prev) => {
+        if (prev.has(kind)) return prev;
+        const next = new Set(prev);
+        next.add(kind);
+        return next;
+      });
+    }
+  };
+
+  const renderVisitedActivities = () => (
+    <>
+      {visitedGames.has('flashcards') && (
+        <div className={activeGame === 'flashcards' ? 'block' : 'hidden'}>
+          <KanjiFlashcards
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMastered}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+          />
+        </div>
+      )}
+      {visitedGames.has('duckhunt') && (
+        <div className={activeGame === 'duckhunt' ? 'block' : 'hidden'}>
+          <KanjiDuckHunt
+            highScore={highScore}
+            onSaveHighScore={onSaveHighScore}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+          />
+        </div>
+      )}
+      {visitedGames.has('tracing') && (
+        <div className={activeGame === 'tracing' ? 'block' : 'hidden'}>
+          <LetterTracing
+            layoutMode={layoutMode}
+            onLogStudyMinutes={onLogStudyMinutes}
+          />
+        </div>
+      )}
+      {visitedGames.has('theatre') && (
+        <div className={activeGame === 'theatre' ? 'block' : 'hidden'}>
+          <TheatreImmersion
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMastered}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+            isActive={isVisible && activeGame === 'theatre'}
+          />
+        </div>
+      )}
+    </>
+  );
 
   if (activeGame !== 'hub') {
     return (
@@ -335,7 +407,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setActiveGame('hub')}
+            onClick={() => selectGame('hub')}
             className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -354,7 +426,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
               <button
                 key={g.id}
                 type="button"
-                onClick={() => setActiveGame(g.id)}
+                onClick={() => selectGame(g.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                   activeGame === g.id
                     ? 'bg-[#FFD21E] text-zinc-950'
@@ -367,42 +439,15 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           </div>
         </div>
 
-        {activeGame === 'flashcards' && (
-          <KanjiFlashcards
-            masteredKanji={masteredKanji}
-            onToggleMastered={onToggleMastered}
-            onLogStudyMinutes={onLogStudyMinutes}
-            layoutMode={layoutMode}
-          />
-        )}
-        {activeGame === 'duckhunt' && (
-          <KanjiDuckHunt
-            highScore={highScore}
-            onSaveHighScore={onSaveHighScore}
-            onLogStudyMinutes={onLogStudyMinutes}
-            layoutMode={layoutMode}
-          />
-        )}
-        {activeGame === 'tracing' && (
-          <LetterTracing
-            layoutMode={layoutMode}
-            onLogStudyMinutes={onLogStudyMinutes}
-          />
-        )}
-        {activeGame === 'theatre' && (
-          <TheatreImmersion
-            masteredKanji={masteredKanji}
-            onToggleMastered={onToggleMastered}
-            onLogStudyMinutes={onLogStudyMinutes}
-            layoutMode={layoutMode}
-          />
-        )}
+        {renderVisitedActivities()}
       </div>
     );
   }
 
   return (
     <div className="space-y-5 pb-6">
+      {/* Keep already-started activities (e.g. Theatre video session) alive in background */}
+      {visitedGames.size > 0 && <div className="hidden">{renderVisitedActivities()}</div>}
       {/* Daily Challenge Banner (Inspired by Game Hub Reference) */}
       <div className="rounded-3xl bg-gradient-to-br from-[#FFD21E] to-amber-400 p-5 sm:p-6 border border-amber-300 shadow-xs flex items-center justify-between gap-4">
         <div className="space-y-1.5">
@@ -418,7 +463,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           </p>
           <button
             type="button"
-            onClick={() => setActiveGame('duckhunt')}
+            onClick={() => selectGame('duckhunt')}
             className="mt-1 px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
           >
             <Gamepad2 className="w-3.5 h-3.5" />
@@ -439,7 +484,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           {/* Card 1: Kanji Flashcards */}
           <button
             type="button"
-            onClick={() => setActiveGame('flashcards')}
+            onClick={() => selectGame('flashcards')}
             className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
           >
             <div className="w-full h-24 rounded-2xl bg-amber-50 flex items-center justify-center">
@@ -461,7 +506,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           {/* Card 2: Kanji Duck Hunt */}
           <button
             type="button"
-            onClick={() => setActiveGame('duckhunt')}
+            onClick={() => selectGame('duckhunt')}
             className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
           >
             <div className="w-full h-24 rounded-2xl bg-sky-50 flex items-center justify-center">
@@ -483,7 +528,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           {/* Card 3: Official Stroke Tracing */}
           <button
             type="button"
-            onClick={() => setActiveGame('tracing')}
+            onClick={() => selectGame('tracing')}
             className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
           >
             <div className="w-full h-24 rounded-2xl bg-emerald-50 flex items-center justify-center">
@@ -505,7 +550,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           {/* Card 4: Theatre (Video Immersion) with Top-Left NEW Starburst Badge */}
           <button
             type="button"
-            onClick={() => setActiveGame('theatre')}
+            onClick={() => selectGame('theatre')}
             className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
           >
             <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">

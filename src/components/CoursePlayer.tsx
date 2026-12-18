@@ -20,6 +20,7 @@ import type {
 import { speakJapanese } from '../utils/japanese';
 import { FuriganaText } from './FuriganaText';
 import { MediaRenderer } from './MediaRenderer';
+import { CourseThumbnail } from './CourseThumbnail';
 
 function parseVocabBlocks(text: string, level: CourseItem['level']): OpenJlptVocabItem[] {
   const trimmed = (text || '').trim();
@@ -542,13 +543,18 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
           /* Mobile Course Overview & Lesson Picker */
           <div className="space-y-4">
             <div className="bg-white rounded-3xl p-4 border border-zinc-200 space-y-3">
-              <div className="flex items-center justify-between text-xs text-zinc-500">
-                <span className="font-bold text-zinc-900">JLPT {course.level}</span>
-                <span className="tabular-nums">
-                  {completedCount}/{course.lessons.length} · {progressPct}%
-                </span>
+              <div className="flex items-start gap-3">
+                <CourseThumbnail course={course} variant="square-md" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between text-xs text-zinc-500">
+                    <span className="font-bold text-zinc-900">JLPT {course.level}</span>
+                    <span className="tabular-nums">
+                      {completedCount}/{course.lessons.length} · {progressPct}%
+                    </span>
+                  </div>
+                  <h1 className="text-lg font-bold text-zinc-900 leading-snug">{course.title}</h1>
+                </div>
               </div>
-              <h1 className="text-lg font-bold text-zinc-900 leading-snug">{course.title}</h1>
               <p className="text-xs text-zinc-600 leading-relaxed">{course.description}</p>
               <div className="w-full h-2 rounded-full bg-zinc-100 overflow-hidden">
                 <div className="h-full bg-[#FFD21E]" style={{ width: `${progressPct}%` }} />
@@ -623,19 +629,24 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
         <div className="grid grid-cols-12 gap-6 items-start">
           <div className="col-span-5 space-y-5">
             <div className="bg-white rounded-2xl p-5 border border-zinc-200 space-y-4">
-              <div className="flex items-center justify-between text-xs text-zinc-500">
-                <span className="font-semibold text-zinc-800">JLPT {course.level}</span>
-                <span className="tabular-nums">
-                  {completedCount}/{course.lessons.length} units · {progressPct}%
-                </span>
-              </div>
-              <h1 className="text-xl font-bold text-zinc-900 leading-snug">{course.title}</h1>
-              <div className="text-xs text-zinc-500 flex flex-wrap items-center gap-2">
-                <span>{course.mentorName}</span>
-                <span>·</span>
-                <span>{course.lessons.length} Lessons</span>
-                <span>·</span>
-                <span>{course.duration}</span>
+              <div className="flex items-start gap-3.5">
+                <CourseThumbnail course={course} variant="square-md" />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-zinc-500">
+                    <span className="font-semibold text-zinc-800">JLPT {course.level}</span>
+                    <span className="tabular-nums">
+                      {completedCount}/{course.lessons.length} units · {progressPct}%
+                    </span>
+                  </div>
+                  <h1 className="text-xl font-bold text-zinc-900 leading-snug">{course.title}</h1>
+                  <div className="text-xs text-zinc-500 flex flex-wrap items-center gap-2">
+                    <span>{course.mentorName}</span>
+                    <span>·</span>
+                    <span>{course.lessons.length} Lessons</span>
+                    <span>·</span>
+                    <span>{course.duration}</span>
+                  </div>
+                </div>
               </div>
               <p className="text-sm text-zinc-600 leading-relaxed">{course.description}</p>
               <div className="w-full h-2 rounded-full bg-zinc-100 overflow-hidden">

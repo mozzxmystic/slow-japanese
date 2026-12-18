@@ -4,12 +4,14 @@ import {
   ArrowLeft,
   CloudDownload,
   Eye,
+  Image as ImageIcon,
   Link2,
   LogIn,
   Plus,
   Save,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { CourseItem, JlptLevel, LessonItem, StudioTarget } from '../types/lms';
 import {
@@ -38,6 +40,14 @@ interface CmsStudioDashboardProps {
 }
 
 const LEVELS: JlptLevel[] = ['N5', 'N4', 'N3', 'N2', 'N1'];
+
+const DEFAULT_THUMBNAIL_EMBLEMS: Record<JlptLevel, { kana: string; bg: string; accent: string }> = {
+  N5: { kana: 'あ', bg: 'bg-amber-100', accent: 'text-amber-900' },
+  N4: { kana: '漢', bg: 'bg-sky-100', accent: 'text-sky-900' },
+  N3: { kana: '語', bg: 'bg-emerald-100', accent: 'text-emerald-900' },
+  N2: { kana: '文', bg: 'bg-purple-100', accent: 'text-purple-900' },
+  N1: { kana: '極', bg: 'bg-rose-100', accent: 'text-rose-900' },
+};
 
 export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
   user,
@@ -68,6 +78,9 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
     mentorName: string;
     duration: string;
     description: string;
+    thumbnailUrl: string;
+    thumbnailSymbol: string;
+    thumbnailLabel: string;
     isPublished: boolean;
   }>({
     level: 'N5',
@@ -75,6 +88,9 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
     mentorName: '',
     duration: '',
     description: '',
+    thumbnailUrl: '',
+    thumbnailSymbol: '',
+    thumbnailLabel: '',
     isPublished: true,
   });
 
@@ -130,6 +146,9 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
         mentorName: selectedCourse.mentorName,
         duration: selectedCourse.duration,
         description: selectedCourse.description,
+        thumbnailUrl: selectedCourse.thumbnailUrl || '',
+        thumbnailSymbol: selectedCourse.thumbnailSymbol || '',
+        thumbnailLabel: selectedCourse.thumbnailLabel || '',
         isPublished: selectedCourse.isPublished,
       });
       if (!selectedCourse.lessons.some((l) => l.id === selectedLessonId)) {
@@ -260,11 +279,34 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
     try {
       await updateFirestoreCourse(selectedCourse.id, courseDraft);
       await onRefreshCustomCourses();
-      setStatusMsg('Saved course metadata to Firestore.');
+      setStatusMsg('Saved course title, description & thumbnail to Firestore.');
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Failed to save course');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleUploadCourseThumbnail = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedCourse || !user) return;
+    setBusy(true);
+    setStatusMsg('Uploading thumbnail image...');
+    try {
+      const uploaded = await openSourceApi.uploadLocalMedia(file);
+      if (uploaded.mediaType !== 'image') {
+        setStatusMsg('Please choose an image file (PNG, JPG, WebP) for the course thumbnail.');
+        return;
+      }
+      setCourseDraft((prev) => ({ ...prev, thumbnailUrl: uploaded.url }));
+      await updateFirestoreCourse(selectedCourse.id, { thumbnailUrl: uploaded.url });
+      await onRefreshCustomCourses();
+      setStatusMsg('Uploaded & saved course thumbnail image!');
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Thumbnail upload failed');
+    } finally {
+      setBusy(false);
+      e.target.value = '';
     }
   };
 
@@ -563,8 +605,21 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
                 </div>
 
                 {customCourses.length === 0 ? (
-                  <div className="text-xs text-zinc-500 py-4 text-center border border-dashed border-zinc-200 rounded-xl">
-                    No studio courses yet. Click "New Course" or "Import OpenJLPT Unit" above.
+                  <div className="text-xs text-zinc-500 py-4 px-3 text-center border border-dashed border-zinc-200 rounded-xl space-y-2.5">
+                    <div>Select any JLPT level below to customize its thumbnail, title &amp; description, or create a new course.</div>
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      {LEVELS.map((lv) => (
+                        <button
+                          key={lv}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleImportOpenJlptIntoStudio(lv, 0)}
+                          className="px-2.5 py-1 rounded-lg bg-[#FFD21E] hover:bg-amber-400 text-zinc-950 font-bold text-[11px]"
+                        >
+                          Edit {lv}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   <>
@@ -580,8 +635,132 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
                       ))}
                     </select>
 
+                    {/* Quick 1-click button to bring in any unimported N5-N1 level */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-semibold text-zinc-400">Quick Edit JLPT:</span>
+                      {LEVELS.map((lv) => {
+                        const existing = customCourses.find((c) => c.id === `openjlpt-${lv.toLowerCase()}`);
+                        return (
+                          <button
+                            key={lv}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleImportOpenJlptIntoStudio(lv, 0)}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                              selectedCourse?.id === `openjlpt-${lv.toLowerCase()}`
+                                ? 'bg-zinc-950 border-zinc-950 text-white'
+                                : existing
+                                ? 'bg-amber-50 border-amber-200 text-amber-800 hover:border-amber-400'
+                                : 'bg-zinc-50 border-zinc-200 text-zinc-600 hover:border-zinc-400'
+                            }`}
+                          >
+                            {lv}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     {selectedCourse && (
                       <div className="space-y-3 pt-2 border-t border-zinc-100">
+                        {/* Course Thumbnail Editor + Live Preview */}
+                        <div className="rounded-2xl bg-[#FAF9F5] border border-zinc-200 p-3 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-zinc-600 flex items-center gap-1">
+                              <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
+                              <span>Course Thumbnail</span>
+                            </span>
+                            {courseDraft.thumbnailUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setCourseDraft({ ...courseDraft, thumbnailUrl: '' })}
+                                className="text-[10px] font-bold text-rose-600 hover:underline flex items-center gap-0.5"
+                              >
+                                <X className="w-3 h-3" />
+                                <span>Clear Image</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            {/* Live Preview Box */}
+                            {(() => {
+                              const emblem = DEFAULT_THUMBNAIL_EMBLEMS[courseDraft.level] || DEFAULT_THUMBNAIL_EMBLEMS.N5;
+                              const displaySymbol = courseDraft.thumbnailSymbol.trim() || emblem.kana;
+                              const displayLabel = courseDraft.thumbnailLabel.trim() || courseDraft.level;
+                              return courseDraft.thumbnailUrl ? (
+                                <img
+                                  src={courseDraft.thumbnailUrl}
+                                  alt={courseDraft.title || 'Course thumbnail'}
+                                  className="w-16 h-16 rounded-2xl object-cover border border-zinc-200 shrink-0 bg-white"
+                                />
+                              ) : (
+                                <div
+                                  className={`w-16 h-16 rounded-2xl ${emblem.bg} ${emblem.accent} flex flex-col items-center justify-center shrink-0 px-1 text-center`}
+                                >
+                                  <span className="jp-font text-xl font-extrabold leading-tight truncate max-w-full">
+                                    {displaySymbol}
+                                  </span>
+                                  <span className="text-[9px] font-bold mt-0.5 truncate max-w-full">
+                                    {displayLabel}
+                                  </span>
+                                </div>
+                              );
+                            })()}
+
+                            <div className="flex-1 min-w-0 space-y-1.5">
+                              <label className="w-full py-1.5 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-bold cursor-pointer flex items-center justify-center gap-1.5">
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>{busy ? 'Uploading...' : 'Upload Thumbnail Picture'}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={handleUploadCourseThumbnail}
+                                  className="hidden"
+                                />
+                              </label>
+                              <input
+                                value={courseDraft.thumbnailUrl}
+                                onChange={(e) =>
+                                  setCourseDraft({ ...courseDraft, thumbnailUrl: e.target.value })
+                                }
+                                placeholder="Or paste image URL (https://...)"
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 text-[11px] outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 pt-0.5">
+                            <div>
+                              <label className="text-[10px] font-medium text-zinc-500">
+                                Emblem Text (replaces あ)
+                              </label>
+                              <input
+                                value={courseDraft.thumbnailSymbol}
+                                maxLength={24}
+                                onChange={(e) =>
+                                  setCourseDraft({ ...courseDraft, thumbnailSymbol: e.target.value })
+                                }
+                                placeholder={DEFAULT_THUMBNAIL_EMBLEMS[courseDraft.level].kana}
+                                className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 text-xs font-bold jp-font"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-medium text-zinc-500">
+                                Sub-Badge (replaces {courseDraft.level})
+                              </label>
+                              <input
+                                value={courseDraft.thumbnailLabel}
+                                maxLength={24}
+                                onChange={(e) =>
+                                  setCourseDraft({ ...courseDraft, thumbnailLabel: e.target.value })
+                                }
+                                placeholder={courseDraft.level}
+                                className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg bg-white border border-zinc-200 text-xs font-semibold"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
                         <div className="grid grid-cols-3 gap-2">
                           <div>
                             <label className="text-[11px] font-medium text-zinc-500">Level</label>

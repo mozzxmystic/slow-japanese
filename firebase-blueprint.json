@@ -90,6 +90,9 @@
         "mentorName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "duration": { "type": "string", "maxLength": 50 },
         "coverType": { "type": "string", "enum": ["openjlpt", "custom"] },
+        "thumbnailUrl": { "type": "string", "maxLength": 1000 },
+        "thumbnailSymbol": { "type": "string", "maxLength": 24 },
+        "thumbnailLabel": { "type": "string", "maxLength": 24 },
         "isPublished": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

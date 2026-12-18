@@ -258,6 +258,9 @@ export async function fetchCustomCourses(uid?: string | null): Promise<CourseIte
         mentorName: data.mentorName,
         duration: data.duration,
         coverType: data.coverType || 'custom',
+        thumbnailUrl: data.thumbnailUrl || '',
+        thumbnailSymbol: data.thumbnailSymbol || '',
+        thumbnailLabel: data.thumbnailLabel || '',
         isPublished: Boolean(data.isPublished),
         lessons: [],
       });
@@ -281,6 +284,9 @@ export async function fetchCustomCourses(uid?: string | null): Promise<CourseIte
           mentorName: data.mentorName,
           duration: data.duration,
           coverType: data.coverType || 'custom',
+          thumbnailUrl: data.thumbnailUrl || '',
+          thumbnailSymbol: data.thumbnailSymbol || '',
+          thumbnailLabel: data.thumbnailLabel || '',
           isPublished: Boolean(data.isPublished),
           lessons: [],
         });
@@ -353,7 +359,7 @@ export async function createFirestoreCourse(
   const courseId = customId || makeSafeId('course');
   const path = `courses/${courseId}`;
   try {
-    await setDoc(doc(db, 'courses', courseId), {
+    const payload: Record<string, unknown> = {
       courseId,
       authorId: uid,
       level: input.level,
@@ -365,7 +371,12 @@ export async function createFirestoreCourse(
       isPublished: input.isPublished,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (input.thumbnailUrl) payload.thumbnailUrl = input.thumbnailUrl.slice(0, 1000);
+    if (input.thumbnailSymbol) payload.thumbnailSymbol = input.thumbnailSymbol.slice(0, 24);
+    if (input.thumbnailLabel) payload.thumbnailLabel = input.thumbnailLabel.slice(0, 24);
+
+    await setDoc(doc(db, 'courses', courseId), payload);
     return { id: courseId, authorId: uid, ...input, lessons: [] };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -374,7 +385,21 @@ export async function createFirestoreCourse(
 
 export async function updateFirestoreCourse(
   courseId: string,
-  patch: Partial<Pick<CourseItem, 'level' | 'title' | 'description' | 'mentorName' | 'duration' | 'coverType' | 'isPublished'>>
+  patch: Partial<
+    Pick<
+      CourseItem,
+      | 'level'
+      | 'title'
+      | 'description'
+      | 'mentorName'
+      | 'duration'
+      | 'coverType'
+      | 'thumbnailUrl'
+      | 'thumbnailSymbol'
+      | 'thumbnailLabel'
+      | 'isPublished'
+    >
+  >
 ): Promise<void> {
   const path = `courses/${courseId}`;
   try {
@@ -385,6 +410,9 @@ export async function updateFirestoreCourse(
     if (patch.mentorName !== undefined) clean.mentorName = patch.mentorName.slice(0, 100);
     if (patch.duration !== undefined) clean.duration = patch.duration.slice(0, 50);
     if (patch.coverType) clean.coverType = patch.coverType;
+    if (patch.thumbnailUrl !== undefined) clean.thumbnailUrl = patch.thumbnailUrl.slice(0, 1000);
+    if (patch.thumbnailSymbol !== undefined) clean.thumbnailSymbol = patch.thumbnailSymbol.slice(0, 24);
+    if (patch.thumbnailLabel !== undefined) clean.thumbnailLabel = patch.thumbnailLabel.slice(0, 24);
     if (patch.isPublished !== undefined) clean.isPublished = patch.isPublished;
     await updateDoc(doc(db, 'courses', courseId), clean);
   } catch (error) {

@@ -29,8 +29,9 @@ import type { JlptLevel, KanjiEntry } from '../types/lms';
 import { speakJapanese } from '../utils/japanese';
 import { KanjiFinder } from './KanjiFinder';
 import { LetterTracing } from './LetterTracing';
+import { VocabGrammarLibrary } from './VocabGrammarLibrary';
 
-export type LearnSubTab = 'hub' | 'hiragana' | 'katakana' | 'kanji' | 'finder' | 'tracing';
+export type LearnSubTab = 'hub' | 'hiragana' | 'katakana' | 'kanji' | 'finder' | 'tracing' | 'dictionary';
 
 interface TracingReturnTarget {
   tab: Exclude<LearnSubTab, 'tracing'>;
@@ -95,6 +96,19 @@ const TracingHubIcon: React.FC = () => (
     </text>
     <path d="M52 24 L67 9 L72 14 L57 29 Z" fill="#FFD21E" stroke="#18181B" strokeWidth="2" />
     <circle cx="51" cy="27" r="4" fill="#22C55E" stroke="#14532D" strokeWidth="1.5" />
+  </svg>
+);
+
+const DictionaryHubIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <rect x="13" y="14" width="54" height="52" rx="11" fill="#FFD21E" stroke="#18181B" strokeWidth="2.5" />
+    <rect x="21" y="14" width="42" height="52" rx="7" fill="#FFFFFF" stroke="#18181B" strokeWidth="2.2" />
+    <line x1="21" y1="14" x2="21" y2="66" stroke="#18181B" strokeWidth="2.5" />
+    <text x="42" y="37" textAnchor="middle" dominantBaseline="central" fontSize="18" fontWeight="800" fill="#18181B">
+      辞
+    </text>
+    <rect x="29" y="48" width="26" height="4" rx="2" fill="#F59E0B" />
+    <rect x="33" y="55" width="18" height="3.5" rx="1.75" fill="#D4D4D8" />
   </svg>
 );
 
@@ -960,11 +974,11 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
           Learn Japanese Scripts
         </h1>
         <p className="text-xs sm:text-sm text-zinc-900/85 mt-1 max-w-xl">
-          Choose Hiragana & Katakana charts, browse the N5–N1 Kanji Library, snap or draw with Kanji Finder, or trace official stroke order.
+          Choose Hiragana & Katakana charts, browse the N5–N1 Kanji Library, search 7,800+ words & grammar, snap or draw with Kanji Finder, or trace stroke order.
         </p>
       </div>
 
-      <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-4'} gap-3.5`}>
+      <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'} gap-3.5`}>
         <button
           type="button"
           onClick={() => setSubTab('hiragana')}
@@ -1055,6 +1069,30 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
             </div>
           </div>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('dictionary')}
+          className="col-span-2 lg:col-span-2 text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-row items-center gap-4 transition-all shadow-xs active:scale-[0.98]"
+        >
+          <div className="w-24 h-24 rounded-2xl bg-violet-50 flex items-center justify-center shrink-0">
+            <DictionaryHubIcon />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[10px] font-extrabold mb-1">
+              <span>OpenJLPT + KanjiAPI.dev</span>
+            </div>
+            <div className="font-extrabold text-sm sm:text-base text-zinc-950 leading-snug">
+              Word, Jukugo & Grammar Library
+            </div>
+            <div className="text-[11px] sm:text-xs text-zinc-500 mt-0.5 leading-snug">
+              Search 7,811 words (N5–N1), live Jukugo compounds like 徐行, and 526 grammar points with sentences
+            </div>
+            <div className="text-[11px] font-bold text-violet-700 mt-2">
+              Browse Full Dictionary →
+            </div>
+          </div>
+        </button>
       </div>
     </div>
   );
@@ -1068,6 +1106,8 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
       ? 'Back to Katakana'
       : tracingReturnTarget?.tab === 'finder'
       ? 'Back to Kanji Finder'
+      : tracingReturnTarget?.tab === 'dictionary'
+      ? 'Back to Word Library'
       : 'Back to Learn';
 
   return (
@@ -1194,6 +1234,36 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
               setSubTab('kanji');
             }}
             initialMode={finderInitialMode}
+            layoutMode={layoutMode}
+          />
+        </>
+      )}
+
+      {subTab === 'dictionary' && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setSubTab('hub')}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Learn</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('kanji')}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:border-zinc-900 text-xs font-bold text-zinc-800"
+            >
+              Kanji Library 漢
+            </button>
+          </div>
+
+          <VocabGrammarLibrary
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMastered}
+            onPracticeStroke={(kanjiChar) => jumpToTracing(kanjiChar, { tab: 'dictionary' })}
             layoutMode={layoutMode}
           />
         </>

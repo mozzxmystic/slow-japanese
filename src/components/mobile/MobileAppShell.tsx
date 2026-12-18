@@ -103,13 +103,15 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const [levelFilter, setLevelFilter] = useState<JlptLevel | 'ALL'>('ALL');
   const [myFilter, setMyFilter] = useState<'All' | 'Ongoing' | 'Completed'>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [learnInitialTab, setLearnInitialTab] = useState<LearnSubTab>('hiragana');
+  const [learnInitialTab, setLearnInitialTab] = useState<LearnSubTab>('hub');
+  const [learnNavNonce, setLearnNavNonce] = useState(0);
   const [gameInitialKind, setGameInitialKind] = useState<GameKind>('hub');
 
   const selectedCourse = allCourses.find((c) => c.id === openCourseId) || null;
 
-  const openLearnSection = (section: LearnSubTab = 'hiragana') => {
+  const openLearnSection = (section: LearnSubTab = 'hub') => {
     setLearnInitialTab(section);
+    setLearnNavNonce((n) => n + 1);
     onOpenCourse(null);
     onChangeTab('learn');
   };
@@ -270,59 +272,59 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           )}
         </div>
 
-        {/* Practice & Minigames Stack */}
+        {/* Quick Access Stack */}
         <div className="px-4 space-y-2.5">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-extrabold text-zinc-900">Practice & Minigames</h2>
+            <h2 className="text-sm font-extrabold text-zinc-900">Quick Access</h2>
             <button
               type="button"
-              onClick={() => onChangeTab('exams')}
+              onClick={() => openLearnSection('hub')}
               className="text-xs font-semibold text-zinc-500 flex items-center"
             >
-              <span>view all</span>
+              <span>open learn</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           <div className="space-y-2.5">
             <div
+              onClick={() => openLearnSection('finder')}
+              className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="font-bold text-sm text-zinc-900">Kanji Finder</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">
+                  Snap a photo or draw strokes to find any kanji instantly
+                </div>
+              </div>
+              <span className="px-3.5 py-2 rounded-xl bg-[#FFD21E] text-zinc-950 text-xs font-bold shrink-0">
+                Open
+              </span>
+            </div>
+
+            <div
+              onClick={() => openLearnSection('kanji')}
+              className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="font-bold text-sm text-zinc-900">Kanji Library</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
+                  N5–N1 readings, Jukugo & official stroke order · {masteredKanji.length} learned
+                </div>
+              </div>
+              <span className="px-3.5 py-2 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold shrink-0">
+                Open
+              </span>
+            </div>
+
+            <div
               onClick={() => openLearnSection('hiragana')}
               className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
             >
               <div className="min-w-0">
-                <div className="font-bold text-sm text-zinc-900">Hiragana, Katakana & Kanji Library</div>
-                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
-                  Audio charts, variation rules & official stroke tracing
-                </div>
-              </div>
-              <span className="px-3.5 py-2 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold shrink-0">
-                Learn
-              </span>
-            </div>
-
-            <div
-              onClick={() => openGamesSection('hub')}
-              className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="font-bold text-sm text-zinc-900">Kanji Flashcards & Duck Hunt</div>
-                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
-                  {masteredKanji.length} mastered · Best {stats.duckHighScore} pts
-                </div>
-              </div>
-              <span className="px-3.5 py-2 rounded-xl bg-[#FFD21E] text-zinc-950 text-xs font-bold shrink-0">
-                Games
-              </span>
-            </div>
-
-            <div
-              onClick={() => onChangeTab('exams')}
-              className="bg-white rounded-2xl p-3.5 border border-zinc-100 shadow-xs flex items-center justify-between gap-3 cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="font-bold text-sm text-zinc-900">JLPT Practice & Past Exams</div>
-                <div className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
-                  1,257 open-source N5–N1 questions
+                <div className="font-bold text-sm text-zinc-900">Hiragana & Katakana Library</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">
+                  Audio charts, variation rules & syllable tables
                 </div>
               </div>
               <span className="px-3.5 py-2 rounded-xl bg-zinc-100 text-zinc-800 text-xs font-bold shrink-0">
@@ -717,7 +719,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => openLearnSection('hiragana')}
+              onClick={() => openLearnSection('hub')}
               className="w-full p-4 flex items-center justify-between text-sm font-semibold text-zinc-800 hover:bg-zinc-50"
             >
               <span className="flex items-center gap-3">
@@ -780,6 +782,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             onToggleMastered={onToggleMasteredKanji}
             onLogStudyMinutes={onLogStudyMinutes}
             initialSubTab={learnInitialTab}
+            initialSubTabNonce={learnNavNonce}
             layoutMode="mobile"
           />
         </div>
@@ -832,7 +835,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
       <button
         type="button"
-        onClick={() => openLearnSection('hiragana')}
+        onClick={() => openLearnSection('hub')}
         className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
           activeTab === 'learn' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
         }`}

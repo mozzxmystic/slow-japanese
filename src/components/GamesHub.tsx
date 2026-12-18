@@ -4,8 +4,9 @@ import type { JlptLevel } from '../types/lms';
 import { KanjiFlashcards } from './KanjiFlashcards';
 import { KanjiDuckHunt } from './KanjiDuckHunt';
 import { LetterTracing } from './LetterTracing';
+import { TheatreImmersion } from './TheatreImmersion';
 
-export type GameKind = 'hub' | 'flashcards' | 'duckhunt' | 'tracing';
+export type GameKind = 'hub' | 'flashcards' | 'duckhunt' | 'tracing' | 'theatre';
 
 interface GamesHubProps {
   highScore: number;
@@ -89,6 +90,65 @@ const TracingGameIcon: React.FC = () => (
     {/* Brush Tip */}
     <path d="M52 24 L67 9 L72 14 L57 29 Z" fill="#FFD21E" stroke="#18181B" strokeWidth="2" />
     <circle cx="51" cy="27" r="4" fill="#22C55E" stroke="#14532D" strokeWidth="1.5" />
+  </svg>
+);
+
+const TheatreGameIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    {/* Clapperboard slate angled behind top-right */}
+    <g transform="rotate(10 52 22)">
+      <rect x="34" y="10" width="32" height="10" rx="2.5" fill="#18181B" stroke="#18181B" strokeWidth="1.8" />
+      <polygon points="37,10 43,10 40,20 34,20" fill="#FFD21E" />
+      <polygon points="48,10 54,10 51,20 45,20" fill="#FFFFFF" />
+      <polygon points="59,10 65,10 62,20 56,20" fill="#FFD21E" />
+    </g>
+    {/* Sleek Black TV Body */}
+    <rect x="12" y="22" width="56" height="40" rx="10" fill="#18181B" stroke="#09090B" strokeWidth="2.5" />
+    {/* Screen */}
+    <rect x="17" y="27" width="46" height="28" rx="6" fill="#27272A" stroke="#3F3F46" strokeWidth="1.5" />
+    {/* Glowing Play Triangle */}
+    <polygon points="36,34 48,41 36,48" fill="#FFD21E" stroke="#FEF08A" strokeWidth="1.2" strokeLinejoin="round" />
+    {/* TV Stand */}
+    <rect x="31" y="62" width="18" height="4" rx="2" fill="#18181B" />
+    <rect x="24" y="65" width="32" height="4" rx="2" fill="#3F3F46" />
+  </svg>
+);
+
+const NewStarburstBadge: React.FC = () => (
+  <svg
+    viewBox="0 0 64 64"
+    aria-label="New feature"
+    className="w-11 h-11 drop-shadow-sm select-none -rotate-6"
+  >
+    <polygon
+      points="32,2 37.8,11.2 47.6,6.1 48.2,17 59.1,16.8 54.4,26.8 63.4,32 54.4,37.2 59.1,47.2 48.2,47 47.6,57.9 37.8,52.8 32,62 26.2,52.8 16.4,57.9 15.8,47 4.9,47.2 9.6,37.2 0.6,32 9.6,26.8 4.9,16.8 15.8,17 16.4,6.1 26.2,11.2"
+      fill="#EF4444"
+      stroke="#991B1B"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+    />
+    <circle
+      cx="32"
+      cy="32"
+      r="19"
+      fill="none"
+      stroke="#FDE047"
+      strokeWidth="1.5"
+      strokeDasharray="2.4 2.4"
+    />
+    <text
+      x="32"
+      y="33.5"
+      textAnchor="middle"
+      dominantBaseline="central"
+      transform="rotate(-12 32 32)"
+      fontSize="14.5"
+      fontWeight="900"
+      letterSpacing="0.5"
+      fill="#FEF08A"
+    >
+      NEW
+    </text>
   </svg>
 );
 
@@ -282,19 +342,20 @@ export const GamesHub: React.FC<GamesHubProps> = ({
             <span>Back to Games</span>
           </button>
 
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
             {(
               [
                 { id: 'flashcards', label: 'Flashcards' },
                 { id: 'duckhunt', label: 'Duck Hunt' },
                 { id: 'tracing', label: 'Tracing' },
+                { id: 'theatre', label: 'Theatre' },
               ] as const
             ).map((g) => (
               <button
                 key={g.id}
                 type="button"
                 onClick={() => setActiveGame(g.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                   activeGame === g.id
                     ? 'bg-[#FFD21E] text-zinc-950'
                     : 'bg-white border border-zinc-200 text-zinc-600'
@@ -326,6 +387,14 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           <LetterTracing
             layoutMode={layoutMode}
             onLogStudyMinutes={onLogStudyMinutes}
+          />
+        )}
+        {activeGame === 'theatre' && (
+          <TheatreImmersion
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMastered}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
           />
         )}
       </div>
@@ -362,11 +431,11 @@ export const GamesHub: React.FC<GamesHubProps> = ({
         </div>
       </div>
 
-      {/* Category Game Tiles Grid (2x2 playful cards on mobile, 3-col on desktop) */}
+      {/* Category Game Tiles Grid */}
       <div className="space-y-3">
-        <h2 className="text-sm font-extrabold text-zinc-900">Choose a Game</h2>
+        <h2 className="text-sm font-extrabold text-zinc-900">Choose a Game or Activity</h2>
 
-        <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-3'} gap-3.5`}>
+        <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-4'} gap-3.5`}>
           {/* Card 1: Kanji Flashcards */}
           <button
             type="button"
@@ -415,9 +484,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           <button
             type="button"
             onClick={() => setActiveGame('tracing')}
-            className={`text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98] ${
-              isMobile ? 'col-span-2' : ''
-            }`}
+            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
           >
             <div className="w-full h-24 rounded-2xl bg-emerald-50 flex items-center justify-center">
               <TracingGameIcon />
@@ -427,10 +494,35 @@ export const GamesHub: React.FC<GamesHubProps> = ({
                 Stroke Order Tracing
               </div>
               <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                Hiragana, Katakana & Kanji step-by-step tracing
+                Hiragana, Katakana & Kanji tracing
               </div>
               <div className="text-[11px] font-bold text-emerald-700 mt-2">
                 3-Star Practice →
+              </div>
+            </div>
+          </button>
+
+          {/* Card 4: Theatre (Video Immersion) with Top-Left NEW Starburst Badge */}
+          <button
+            type="button"
+            onClick={() => setActiveGame('theatre')}
+            className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+              <NewStarburstBadge />
+            </div>
+            <div className="w-full h-24 rounded-2xl bg-zinc-100 flex items-center justify-center">
+              <TheatreGameIcon />
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Theatre
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Video immersion & live subtitles
+              </div>
+              <div className="text-[11px] font-bold text-rose-600 mt-2">
+                Watch & Transcribe →
               </div>
             </div>
           </button>

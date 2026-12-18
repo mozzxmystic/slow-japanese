@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Eye,
   RotateCcw,
@@ -27,6 +28,8 @@ interface LetterTracingProps {
   initialChar?: string;
   layoutMode?: 'mobile' | 'desktop';
   onLogStudyMinutes?: (mins: number) => void;
+  onBack?: () => void;
+  backLabel?: string;
 }
 
 function detectScript(ch: string): ScriptKind {
@@ -74,6 +77,8 @@ export const LetterTracing: React.FC<LetterTracingProps> = ({
   initialChar,
   layoutMode = 'desktop',
   onLogStudyMinutes,
+  onBack,
+  backLabel,
 }) => {
   const isMobile = layoutMode === 'mobile';
   const defaultChar = initialChar || 'あ';
@@ -317,6 +322,18 @@ export const LetterTracing: React.FC<LetterTracingProps> = ({
 
   return (
     <div className="space-y-4">
+      {onBack && (
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{backLabel || 'Back'}</span>
+          </button>
+        </div>
+      )}
       {/* Header & Script Switcher */}
       <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

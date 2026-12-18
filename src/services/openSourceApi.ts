@@ -3,19 +3,32 @@ import type {
   JlptLevel,
   JlptQuestion,
   KanjiEntry,
+  KanjiFinderResponse,
   OpenExamSummary,
   OpenJlptMeta,
   OpenJlptVocabItem,
   StrokeOrderData,
+  TheatreTranscriptResponse,
 } from '../types/lms';
 
-async function fetchApiJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${res.status})`);
+async function fetchApiJson<T>(url: string, init?: RequestInit, timeoutMs = 45000): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || `Request failed (${res.status})`);
+    }
+    return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Request timed out. Please try again.');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
   }
-  return res.json() as Promise<T>;
 }
 
 export const openSourceApi = {
@@ -65,6 +78,37 @@ export const openSourceApi = {
     return fetchApiJson<{ exams: OpenExamSummary[] }>('/api/opensource/open-exams');
   },
 
+  findKanjiFromImage(
+    mode: 'photo' | 'draw',
+    imageBase64: string,
+    mimeType = 'image/png'
+  ): Promise<KanjiFinderResponse> {
+    return fetchApiJson<KanjiFinderResponse>(
+      '/api/ai/kanji-finder',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, imageBase64, mimeType }),
+      },
+      45000
+    );
+  },
+
+  transcribeTheatreVideo(
+    youtubeUrl: string,
+    customSubtitles?: string
+  ): Promise<TheatreTranscriptResponse> {
+    return fetchApiJson<TheatreTranscriptResponse>(
+      '/api/ai/theatre-transcribe',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ youtubeUrl, customSubtitles }),
+      },
+      120000
+    );
+  },
+
   async uploadLocalMedia(file: File): Promise<{
     url: string;
     title: string;
@@ -85,3 +129,4 @@ export const openSourceApi = {
     return res.json();
   },
 };
+

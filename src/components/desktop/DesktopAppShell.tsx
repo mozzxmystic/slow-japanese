@@ -92,7 +92,8 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
   const [levelFilter, setLevelFilter] = useState<JlptLevel | 'ALL'>('ALL');
   const [myCourseFilter, setMyCourseFilter] = useState<'All' | 'Ongoing' | 'Completed'>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [learnInitialTab, setLearnInitialTab] = useState<LearnSubTab>('hiragana');
+  const [learnInitialTab, setLearnInitialTab] = useState<LearnSubTab>('hub');
+  const [learnNavNonce, setLearnNavNonce] = useState(0);
   const [gameInitialKind, setGameInitialKind] = useState<GameKind>('hub');
 
   const selectedCourse = allCourses.find((c) => c.id === openCourseId) || null;
@@ -108,8 +109,9 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
     onChangeTab(t);
   };
 
-  const openLearn = (tab: LearnSubTab = 'hiragana') => {
+  const openLearn = (tab: LearnSubTab = 'hub') => {
     setLearnInitialTab(tab);
+    setLearnNavNonce((n) => n + 1);
     navigate('learn');
   };
 
@@ -145,10 +147,10 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => openLearn('hiragana')}
+              onClick={() => openLearn('hub')}
               className="px-5 py-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white font-bold text-xs whitespace-nowrap shrink-0 transition-colors"
             >
-              Learn Kana & Tracing
+              Learn Japanese Scripts
             </button>
             <button
               type="button"
@@ -160,9 +162,85 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           </div>
         </section>
 
+        {/* Quick Access Section */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-zinc-900">Learn, Games & Exams</h2>
+            <h2 className="text-base font-bold text-zinc-900">Quick Access</h2>
+            <button
+              type="button"
+              onClick={() => openLearn('hub')}
+              className="text-xs font-semibold text-zinc-600 hover:text-zinc-900"
+            >
+              Open Learn Hub
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4">
+            <div
+              onClick={() => openLearn('finder')}
+              className="bg-white rounded-2xl p-5 border border-zinc-200 hover:border-zinc-900 cursor-pointer transition-colors flex flex-col justify-between gap-3"
+            >
+              <div>
+                <div className="text-xs font-medium text-amber-700">Camera & Draw Lookup</div>
+                <div className="text-base font-bold text-zinc-900 mt-1">Kanji Finder</div>
+                <p className="text-xs text-zinc-600 mt-1">
+                  Snap a quick menu or sign photo, or draw kanji strokes to inspect readings & meanings.
+                </p>
+              </div>
+              <div>
+                <span className="inline-flex px-4 py-1.5 rounded-xl bg-[#FFD21E] text-zinc-950 text-xs font-bold">
+                  Open
+                </span>
+              </div>
+            </div>
+
+            <div
+              onClick={() => openLearn('kanji')}
+              className="bg-white rounded-2xl p-5 border border-zinc-200 hover:border-zinc-900 cursor-pointer transition-colors flex flex-col justify-between gap-3"
+            >
+              <div>
+                <div className="text-xs font-medium text-zinc-500">OpenJLPT · KanjiAPI.dev</div>
+                <div className="text-base font-bold text-zinc-900 mt-1">Kanji Library</div>
+                <p className="text-xs text-zinc-600 mt-1">
+                  Browse N5–N1 Kanji with Kun/On readings, Jukugo compounds & guided stroke order.
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-amber-700 tabular-nums">
+                  {masteredKanji.length} learned
+                </span>
+                <span className="inline-flex px-4 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold">
+                  Open
+                </span>
+              </div>
+            </div>
+
+            <div
+              onClick={() => openLearn('hiragana')}
+              className="bg-white rounded-2xl p-5 border border-zinc-200 hover:border-zinc-900 cursor-pointer transition-colors flex flex-col justify-between gap-3"
+            >
+              <div>
+                <div className="text-xs font-medium text-zinc-500">Audio Charts & Rules</div>
+                <div className="text-base font-bold text-zinc-900 mt-1">
+                  Hiragana & Katakana Library
+                </div>
+                <p className="text-xs text-zinc-600 mt-1">
+                  Syllable matrices, dakuten, blends, loanword sounds & variation explanations.
+                </p>
+              </div>
+              <div>
+                <span className="inline-flex px-4 py-1.5 rounded-xl bg-zinc-100 text-zinc-800 text-xs font-bold">
+                  Open
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Games, Theatre & JLPT Exams */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-zinc-900">Games, Theatre & Exams</h2>
             <button
               type="button"
               onClick={() => navigate('exams')}
@@ -174,21 +252,17 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
 
           <div className="grid grid-cols-3 gap-4">
             <div
-              onClick={() => openLearn('hiragana')}
+              onClick={() => openGames('theatre')}
               className="bg-white rounded-2xl p-5 border border-zinc-200 hover:border-zinc-900 cursor-pointer transition-colors flex flex-col justify-between gap-3"
             >
               <div>
-                <div className="text-xs font-medium text-zinc-500">Audio Charts & KanjiVG</div>
-                <div className="text-base font-bold text-zinc-900 mt-1">
-                  Learn Hiragana, Katakana & Kanji
-                </div>
+                <div className="text-xs font-bold text-rose-600">NEW · Video Immersion</div>
+                <div className="text-base font-bold text-zinc-900 mt-1">Theatre</div>
                 <p className="text-xs text-zinc-600 mt-1">
-                  Variation guides, audio spelling, N5–N1 Kanji Library & official stroke tracing.
+                  Play Muse Asia or Japanese YouTube videos with synchronized clickable transcripts.
                 </p>
               </div>
-              <div className="text-xs font-bold text-amber-700 tabular-nums">
-                {masteredKanji.length} kanji learned →
-              </div>
+              <div className="text-xs font-bold text-rose-600">Open Theatre →</div>
             </div>
 
             <div
@@ -541,6 +615,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           onToggleMastered={onToggleMasteredKanji}
           onLogStudyMinutes={onLogStudyMinutes}
           initialSubTab={learnInitialTab}
+          initialSubTabNonce={learnNavNonce}
           layoutMode="desktop"
         />
       );
@@ -594,7 +669,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           <nav className="flex items-center gap-6 text-sm font-medium text-zinc-600">
             <button
               type="button"
-              onClick={() => openLearn('hiragana')}
+              onClick={() => openLearn('hub')}
               className="hover:text-zinc-950 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
             >
               Learn
@@ -713,7 +788,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => navigate(item.id)}
+                onClick={() => (item.id === 'learn' ? openLearn('hub') : navigate(item.id))}
                 className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#FFD21E] text-zinc-950'

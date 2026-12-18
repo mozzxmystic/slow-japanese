@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BookOpen,
+  Camera,
   Check,
   PenTool,
   Search,
@@ -25,25 +27,83 @@ import {
 import { openSourceApi } from '../services/openSourceApi';
 import type { JlptLevel, KanjiEntry } from '../types/lms';
 import { speakJapanese } from '../utils/japanese';
+import { KanjiFinder } from './KanjiFinder';
 import { LetterTracing } from './LetterTracing';
 
-export type LearnSubTab = 'hiragana' | 'katakana' | 'kanji' | 'tracing';
+export type LearnSubTab = 'hub' | 'hiragana' | 'katakana' | 'kanji' | 'finder' | 'tracing';
+
+interface TracingReturnTarget {
+  tab: Exclude<LearnSubTab, 'tracing'>;
+  kanji?: KanjiEntry | null;
+  level?: JlptLevel;
+}
 
 interface LearnLibraryProps {
   masteredKanji: string[];
   onToggleMastered: (kanji: string, level: JlptLevel) => void;
   onLogStudyMinutes: (mins: number) => void;
   initialSubTab?: LearnSubTab;
+  initialSubTabNonce?: number;
   layoutMode?: 'mobile' | 'desktop';
 }
 
 const JLPT_LEVELS: JlptLevel[] = ['N5', 'N4', 'N3', 'N2', 'N1'];
 
+const KanaHubIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <rect x="10" y="16" width="36" height="44" rx="10" fill="#FFFFFF" stroke="#18181B" strokeWidth="2.5" />
+    <rect x="34" y="20" width="36" height="44" rx="10" fill="#FFD21E" stroke="#18181B" strokeWidth="2.5" />
+    <text x="28" y="40" textAnchor="middle" dominantBaseline="central" fontSize="22" fontWeight="800" fill="#18181B">
+      あ
+    </text>
+    <text x="52" y="44" textAnchor="middle" dominantBaseline="central" fontSize="21" fontWeight="800" fill="#18181B">
+      ア
+    </text>
+  </svg>
+);
+
+const KanjiHubIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <rect x="14" y="14" width="52" height="52" rx="13" fill="#FFF7D6" stroke="#18181B" strokeWidth="2.5" />
+    <rect x="20" y="20" width="40" height="40" rx="8" fill="#FFFFFF" stroke="#F59E0B" strokeWidth="1.8" />
+    <text x="40" y="42" textAnchor="middle" dominantBaseline="central" fontSize="26" fontWeight="800" fill="#18181B">
+      漢
+    </text>
+    <circle cx="58" cy="22" r="5.5" fill="#FFD21E" stroke="#18181B" strokeWidth="2" />
+  </svg>
+);
+
+const FinderHubIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <rect x="12" y="22" width="56" height="40" rx="11" fill="#18181B" stroke="#18181B" strokeWidth="2.5" />
+    <path d="M27 22 L32 14 H48 L53 22 Z" fill="#FFD21E" stroke="#18181B" strokeWidth="2.5" strokeLinejoin="round" />
+    <circle cx="40" cy="42" r="14" fill="#FFFFFF" stroke="#FFD21E" strokeWidth="3" />
+    <text x="40" y="43" textAnchor="middle" dominantBaseline="central" fontSize="15" fontWeight="800" fill="#18181B">
+      字
+    </text>
+    <circle cx="58" cy="30" r="3" fill="#38BDF8" />
+  </svg>
+);
+
+const TracingHubIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    <rect x="12" y="14" width="52" height="52" rx="12" fill="#FFFFFF" stroke="#18181B" strokeWidth="2.5" />
+    <line x1="38" y1="16" x2="38" y2="64" stroke="#E4E4E7" strokeWidth="1.5" strokeDasharray="3 3" />
+    <line x1="14" y1="40" x2="62" y2="40" stroke="#E4E4E7" strokeWidth="1.5" strokeDasharray="3 3" />
+    <text x="38" y="43" textAnchor="middle" dominantBaseline="central" fontSize="24" fontWeight="800" fill="#18181B">
+      筆
+    </text>
+    <path d="M52 24 L67 9 L72 14 L57 29 Z" fill="#FFD21E" stroke="#18181B" strokeWidth="2" />
+    <circle cx="51" cy="27" r="4" fill="#22C55E" stroke="#14532D" strokeWidth="1.5" />
+  </svg>
+);
+
 export const LearnLibrary: React.FC<LearnLibraryProps> = ({
   masteredKanji,
   onToggleMastered,
   onLogStudyMinutes,
-  initialSubTab = 'hiragana',
+  initialSubTab = 'hub',
+  initialSubTabNonce = 0,
   layoutMode = 'desktop',
 }) => {
   const isMobile = layoutMode === 'mobile';
@@ -77,12 +137,21 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
   const kanjiAnchorRef = useRef<HTMLButtonElement | null>(null);
   const kanjiPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  // Tracing char target
+  // Tracing char target & contextual Back memory
   const [traceChar, setTraceChar] = useState<string>('あ');
+  const [tracingReturnTarget, setTracingReturnTarget] = useState<TracingReturnTarget | null>(null);
+  const pendingRestoreKanjiRef = useRef<KanjiEntry | null>(null);
+
+  // Kanji Finder state
+  const [finderInitialMode, setFinderInitialMode] = useState<'photo' | 'draw'>('photo');
+  const [finderReturnToKanji, setFinderReturnToKanji] = useState(false);
 
   useEffect(() => {
     setSubTab(initialSubTab);
-  }, [initialSubTab]);
+    if (initialSubTab === 'finder') {
+      setFinderReturnToKanji(false);
+    }
+  }, [initialSubTab, initialSubTabNonce]);
 
   useEffect(() => {
     if (subTab === 'hiragana') {
@@ -128,6 +197,41 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
       active = false;
     };
   }, [subTab, kanjiLevel]);
+
+  // Restore exact previous Kanji selection + popover position when returning from Tracing or Finder
+  useEffect(() => {
+    if (subTab !== 'kanji' || kanjiLoading || !pendingRestoreKanjiRef.current) return;
+    const target = pendingRestoreKanjiRef.current;
+    pendingRestoreKanjiRef.current = null;
+
+    if (kanjiSearch && !kanjiList.some((k) => k.kanji === target.kanji && (k.kanji.includes(kanjiSearch.trim()) || k.meanings.some((m) => m.toLowerCase().includes(kanjiSearch.trim().toLowerCase()))))) {
+      setKanjiSearch('');
+    }
+
+    const frameId = requestAnimationFrame(() => {
+      const tileEl = document.querySelector<HTMLButtonElement>(
+        `[data-kanji-tile="true"][data-kanji-char="${CSS.escape(target.kanji)}"]`
+      );
+      if (tileEl) {
+        tileEl.scrollIntoView({ block: 'center', behavior: 'auto' });
+        kanjiAnchorRef.current = tileEl;
+        if (!isMobile) {
+          setPopoverCoords(computePopoverCoords(tileEl));
+        }
+      }
+      setSelectedKanji(target);
+      openSourceApi
+        .getKanjiDetail(target.kanji, target.level)
+        .then((enriched) => {
+          setSelectedKanji((prev) => (prev?.kanji === target.kanji ? enriched : prev));
+        })
+        .catch(() => {
+          // Keep stored entry if KanjiAPI fetch fails transiently
+        });
+    });
+
+    return () => cancelAnimationFrame(frameId);
+  }, [subTab, kanjiLoading, kanjiList, isMobile, kanjiSearch]);
 
   const computePopoverCoords = (btn: HTMLElement) => {
     const rect = btn.getBoundingClientRect();
@@ -233,10 +337,35 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
     );
   }, [kanjiList, kanjiSearch]);
 
-  const jumpToTracing = (ch: string) => {
+  const jumpToTracing = (ch: string, returnTarget?: TracingReturnTarget) => {
     const first = Array.from(ch)[0] || ch;
     setTraceChar(first);
+    setTracingReturnTarget(returnTarget || { tab: 'hub' });
     setSubTab('tracing');
+  };
+
+  const handleBackFromTracing = () => {
+    const target = tracingReturnTarget;
+    setTracingReturnTarget(null);
+    if (!target) {
+      setSubTab('hub');
+      return;
+    }
+    if (target.tab === 'kanji' && target.kanji) {
+      const targetLevel = target.level || target.kanji.level;
+      pendingRestoreKanjiRef.current = target.kanji;
+      setKanjiLevel(targetLevel);
+      setSubTab('kanji');
+      return;
+    }
+    setSubTab(target.tab);
+  };
+
+  const openKanjiFinderFromLibrary = (mode: 'photo' | 'draw') => {
+    setSelectedKanji(null);
+    setFinderInitialMode(mode);
+    setFinderReturnToKanji(true);
+    setSubTab('finder');
   };
 
   const handleSelectKanaTile = (cell: KanaCell) => {
@@ -402,7 +531,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => jumpToTracing(selectedKana.kana)}
+                onClick={() => jumpToTracing(selectedKana.kana, { tab: script })}
                 className="px-3.5 py-2 rounded-xl bg-zinc-950 text-white text-xs font-bold flex items-center justify-center gap-1.5"
               >
                 <PenTool className="w-3.5 h-3.5" />
@@ -620,9 +749,14 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
           <button
             type="button"
             onClick={() => {
-              const target = kanji.kanji;
+              const snapshotEntry = kanji;
+              const currentLv = kanjiLevel;
               setSelectedKanji(null);
-              jumpToTracing(target);
+              jumpToTracing(snapshotEntry.kanji, {
+                tab: 'kanji',
+                kanji: snapshotEntry,
+                level: currentLv,
+              });
             }}
             className="flex-1 min-h-[40px] px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold flex items-center justify-center gap-1.5"
           >
@@ -735,14 +869,34 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
             ))}
           </div>
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative flex items-center">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               value={kanjiSearch}
               onChange={(e) => setKanjiSearch(e.target.value)}
               placeholder={`Search JLPT ${kanjiLevel} kanji, meaning, or romaji...`}
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-medium outline-none focus:border-zinc-900"
+              className="w-full pl-9 pr-20 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-medium outline-none focus:border-zinc-900"
             />
+            <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => openKanjiFinderFromLibrary('photo')}
+                title="Kanji Finder — Snap or upload photo"
+                aria-label="Find Kanji by Camera"
+                className="w-7 h-7 rounded-lg bg-[#FFD21E] hover:bg-amber-400 text-zinc-950 flex items-center justify-center shadow-2xs transition-colors"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openKanjiFinderFromLibrary('draw')}
+                title="Kanji Finder — Draw kanji to search"
+                aria-label="Find Kanji by Drawing"
+                className="w-7 h-7 rounded-lg bg-white border border-zinc-200 hover:border-zinc-900 text-zinc-800 flex items-center justify-center transition-colors"
+              >
+                <PenTool className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -768,6 +922,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
                     key={k.kanji}
                     type="button"
                     data-kanji-tile="true"
+                    data-kanji-char={k.kanji}
                     onClick={(e) => void handleSelectKanji(k, e.currentTarget)}
                     className={`rounded-2xl py-2.5 px-1 border text-center relative transition-colors ${
                       active
@@ -794,56 +949,263 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
     );
   };
 
-  return (
-    <div className="space-y-4 pb-6">
-      {/* Learn Hub Header */}
-      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-lg sm:text-xl font-extrabold text-zinc-950 flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-amber-600" />
-              <span>Learn Japanese Scripts</span>
-            </h1>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Hiragana, Katakana, N5–N1 Kanji Library & Official Stroke Order Tracing
-            </p>
-          </div>
+  const renderLearnHub = () => (
+    <div className="space-y-4">
+      <div className="rounded-3xl bg-gradient-to-br from-[#FFD21E] to-amber-400 p-5 sm:p-6 border border-amber-300 shadow-xs">
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/75 text-zinc-950 text-[11px] font-extrabold">
+          <BookOpen className="w-3.5 h-3.5 text-amber-700" />
+          <span>Separated Study Hub</span>
         </div>
-
-        {/* 4-Pill Section Switcher */}
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {(
-            [
-              { id: 'hiragana', label: 'Hiragana あ' },
-              { id: 'katakana', label: 'Katakana ア' },
-              { id: 'kanji', label: 'Kanji Library 漢' },
-              { id: 'tracing', label: 'Stroke Tracing 筆' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
-                subTab === t.id
-                  ? 'bg-[#FFD21E] text-zinc-950'
-                  : 'bg-zinc-100 text-zinc-600 hover:text-zinc-950'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <h1 className="text-xl sm:text-2xl font-extrabold text-zinc-950 tracking-tight mt-1.5">
+          Learn Japanese Scripts
+        </h1>
+        <p className="text-xs sm:text-sm text-zinc-900/85 mt-1 max-w-xl">
+          Choose Hiragana & Katakana charts, browse the N5–N1 Kanji Library, snap or draw with Kanji Finder, or trace official stroke order.
+        </p>
       </div>
 
-      {subTab === 'hiragana' && renderKanaView('hiragana')}
-      {subTab === 'katakana' && renderKanaView('katakana')}
-      {subTab === 'kanji' && renderKanjiLibrary()}
+      <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-4'} gap-3.5`}>
+        <button
+          type="button"
+          onClick={() => setSubTab('hiragana')}
+          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+        >
+          <div className="w-full h-24 rounded-2xl bg-amber-50 flex items-center justify-center">
+            <KanaHubIcon />
+          </div>
+          <div>
+            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+              Hiragana & Katakana
+            </div>
+            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+              Audio charts, dakuten, blends & variations
+            </div>
+            <div className="text-[11px] font-bold text-amber-700 mt-2">
+              Open Kana Library →
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('kanji')}
+          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+        >
+          <div className="w-full h-24 rounded-2xl bg-sky-50 flex items-center justify-center">
+            <KanjiHubIcon />
+          </div>
+          <div>
+            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+              Kanji Library (N5–N1)
+            </div>
+            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+              Kun/On readings, Jukugo & floating cards
+            </div>
+            <div className="text-[11px] font-bold text-sky-700 mt-2 tabular-nums">
+              {masteredKanji.length} learned →
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setFinderInitialMode('photo');
+            setFinderReturnToKanji(false);
+            setSubTab('finder');
+          }}
+          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+        >
+          <div className="w-full h-24 rounded-2xl bg-rose-50 flex items-center justify-center">
+            <FinderHubIcon />
+          </div>
+          <div>
+            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+              Kanji Finder
+            </div>
+            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+              Quick snapshot camera or hand-drawn lookup
+            </div>
+            <div className="text-[11px] font-bold text-rose-700 mt-2">
+              Open Finder →
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTracingReturnTarget({ tab: 'hub' });
+            setSubTab('tracing');
+          }}
+          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+        >
+          <div className="w-full h-24 rounded-2xl bg-emerald-50 flex items-center justify-center">
+            <TracingHubIcon />
+          </div>
+          <div>
+            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+              Stroke Order Tracing
+            </div>
+            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+              Guided KanjiVG stroke numbers & canvas
+            </div>
+            <div className="text-[11px] font-bold text-emerald-700 mt-2">
+              Practice Writing →
+            </div>
+          </div>
+        </button>
+      </div>
+    </div>
+  );
+
+  const tracingBackLabel =
+    tracingReturnTarget?.tab === 'kanji' && tracingReturnTarget.kanji
+      ? `Back to「${tracingReturnTarget.kanji.kanji}」`
+      : tracingReturnTarget?.tab === 'hiragana'
+      ? 'Back to Hiragana'
+      : tracingReturnTarget?.tab === 'katakana'
+      ? 'Back to Katakana'
+      : tracingReturnTarget?.tab === 'finder'
+      ? 'Back to Kanji Finder'
+      : 'Back to Learn';
+
+  return (
+    <div className="space-y-4 pb-6">
+      {subTab === 'hub' && renderLearnHub()}
+
+      {(subTab === 'hiragana' || subTab === 'katakana') && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setSubTab('hub')}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Learn</span>
+            </button>
+
+            <div className="flex gap-1.5">
+              {(
+                [
+                  { id: 'hiragana', label: 'Hiragana あ' },
+                  { id: 'katakana', label: 'Katakana ア' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSubTab(t.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                    subTab === t.id
+                      ? 'bg-[#FFD21E] text-zinc-950'
+                      : 'bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-950'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {renderKanaView(subTab)}
+        </>
+      )}
+
+      {subTab === 'kanji' && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedKanji(null);
+                setSubTab('hub');
+              }}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Learn</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openKanjiFinderFromLibrary('photo')}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-950 text-xs font-bold flex items-center gap-1.5"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Kanji Finder</span>
+            </button>
+          </div>
+
+          {renderKanjiLibrary()}
+        </>
+      )}
+
+      {subTab === 'finder' && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (finderReturnToKanji) {
+                  setFinderReturnToKanji(false);
+                  setSubTab('kanji');
+                } else {
+                  setSubTab('hub');
+                }
+              }}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{finderReturnToKanji ? 'Back to Kanji Library' : 'Back to Learn'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFinderReturnToKanji(false);
+                setSubTab('kanji');
+              }}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:border-zinc-900 text-xs font-bold text-zinc-800"
+            >
+              Kanji Library 漢
+            </button>
+          </div>
+
+          <KanjiFinder
+            masteredKanji={masteredKanji}
+            onToggleMastered={onToggleMastered}
+            onPracticeStroke={(kanjiChar) => jumpToTracing(kanjiChar, { tab: 'finder' })}
+            onOpenInLibrary={(kanjiChar, level) => {
+              const targetLv = level || kanjiLevel;
+              pendingRestoreKanjiRef.current = {
+                kanji: kanjiChar,
+                level: targetLv,
+                strokes: 0,
+                meanings: [],
+                kunReadings: [],
+                onReadings: [],
+                words: [],
+                source: 'kanjiapi',
+              };
+              setFinderReturnToKanji(false);
+              setKanjiLevel(targetLv);
+              setSubTab('kanji');
+            }}
+            initialMode={finderInitialMode}
+            layoutMode={layoutMode}
+          />
+        </>
+      )}
+
       {subTab === 'tracing' && (
         <LetterTracing
           initialChar={traceChar}
           layoutMode={layoutMode}
           onLogStudyMinutes={onLogStudyMinutes}
+          onBack={handleBackFromTracing}
+          backLabel={tracingBackLabel}
         />
       )}
     </div>

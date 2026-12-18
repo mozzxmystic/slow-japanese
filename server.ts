@@ -4,9 +4,21 @@ import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
 import { kanaToRomaji } from './src/utils/japanese.ts';
 
 dotenv.config();
+
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -130,7 +142,7 @@ const upload = multer({
 // =========================================================================
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   // Serve uploaded local files safely
   app.use('/uploads', express.static(UPLOADS_DIR));
@@ -794,6 +806,533 @@ async function startServer() {
       mimeType: req.file.mimetype,
       size: req.file.size,
     });
+  });
+
+  // 8b. Server-side Gemini Kanji Finder (Photo Snapshot & Hand-Drawn Sketch)
+  app.post('/api/ai/kanji-finder', async (req, res) => {
+    try {
+      const mode = req.body?.mode === 'draw' ? 'draw' : 'photo';
+      const rawImage = String(req.body?.imageBase64 || '');
+      const mimeType = String(req.body?.mimeType || 'image/png');
+      const cleanBase64 = rawImage.replace(/^data:[^;]+;base64,/, '').trim();
+
+      if (!cleanBase64) {
+        return res.status(400).json({ error: 'Image data is required' });
+      }
+
+      const ai = getGeminiClient();
+      const prompt =
+        mode === 'draw'
+          ? 'Identify the hand-drawn Japanese kanji character in this sketch. Return 4 to 6 likely single-kanji character candidates ordered from best match to close visual matches, with each reading in hiragana and brief English meaning.'
+          : 'Inspect this photo carefully for any Japanese text, signs, menus, labels, or printed characters. Transcribe the visible Japanese phrase briefly in detectedText, and extract up to 10 distinct single Japanese kanji characters visible in the image (ordered by prominence), with each kanji character, reading, and brief English meaning.';
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: cleanBase64,
+          },
+          {
+            type: 'text',
+            text: prompt,
+          },
+        ],
+        system_instruction:
+          'You are a fast, accurate Japanese OCR and Kanji handwriting recognition engine. Always output single Japanese kanji characters in the kanji field (1 character each, CJK Unified Ideograph) and respond strictly in valid JSON.',
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              detectedText: { type: 'string' },
+              candidates: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    kanji: { type: 'string' },
+                    reading: { type: 'string' },
+                    quickMeaning: { type: 'string' },
+                    confidenceNote: { type: 'string' },
+                  },
+                  required: ['kanji', 'reading', 'quickMeaning', 'confidenceNote'],
+                },
+              },
+            },
+            required: ['detectedText', 'candidates'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+      const curated = await Promise.race([
+        buildCuratedKanjiByLevel().catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+      ]);
+      const seen = new Set<string>();
+      const candidates: any[] = [];
+
+      for (const item of Array.isArray(parsed.candidates) ? parsed.candidates : []) {
+        for (const ch of Array.from(String(item.kanji || '').trim())) {
+          if (!/[\u4e00-\u9faf\u3400-\u4dbf]/.test(ch) || seen.has(ch)) continue;
+          seen.add(ch);
+          candidates.push({
+            kanji: ch,
+            reading: String(item.reading || ''),
+            quickMeaning: String(item.quickMeaning || ''),
+            confidenceNote: String(item.confidenceNote || ''),
+            jlptLevel: curated?.charToLevel.get(ch) ?? null,
+          });
+          if (candidates.length >= 10) break;
+        }
+        if (candidates.length >= 10) break;
+      }
+
+      res.json({
+        mode,
+        detectedText: String(parsed.detectedText || ''),
+        candidates,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Kanji Finder request failed';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  // Helper: Extract YouTube video ID & parse timedtext / SRT / VTT
+  function extractYoutubeId(input: string): string | null {
+    const trimmed = input.trim();
+    if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+    const patterns = [
+      /[?&]v=([a-zA-Z0-9_-]{11})/,
+      /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+      /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
+      /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/,
+      /youtube\.com\/live\/([a-zA-Z0-9_-]{11})/,
+    ];
+    for (const re of patterns) {
+      const m = trimmed.match(re);
+      if (m?.[1]) return m[1];
+    }
+    return null;
+  }
+
+  function decodeHtmlEntities(str: string): string {
+    return str
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function parseTimestampSec(raw: string): number {
+    const cleaned = raw.trim().replace(',', '.');
+    const parts = cleaned.split(':').map(Number);
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return Number(cleaned) || 0;
+  }
+
+  function parseCustomSubtitles(raw: string): { startSec: number; endSec: number; text: string }[] {
+    const blocks = raw.replace(/\r\n/g, '\n').trim().split(/\n{2,}/);
+    const cues: { startSec: number; endSec: number; text: string }[] = [];
+
+    for (const block of blocks) {
+      const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (!lines.length || lines[0] === 'WEBVTT') continue;
+      const timeIdx = lines.findIndex((l) => l.includes('-->'));
+      if (timeIdx !== -1) {
+        const [startRaw, endRaw] = lines[timeIdx].split('-->').map((s) => s.trim().split(' ')[0]);
+        const text = lines.slice(timeIdx + 1).join(' ').replace(/<[^>]+>/g, '').trim();
+        if (text) {
+          cues.push({
+            startSec: parseTimestampSec(startRaw),
+            endSec: parseTimestampSec(endRaw),
+            text,
+          });
+        }
+      }
+    }
+
+    if (cues.length > 0) return cues.slice(0, 60);
+
+    // Plain lines fallback (4s per line)
+    return raw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 45)
+      .map((text, idx) => ({
+        startSec: idx * 4,
+        endSec: (idx + 1) * 4,
+        text,
+      }));
+  }
+
+  async function fetchYoutubeCaptions(videoId: string): Promise<{
+    lang: string;
+    isJapanese: boolean;
+    cues: { startSec: number; endSec: number; text: string }[];
+  } | null> {
+    const watchRes = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=ja`, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
+      },
+    });
+    if (!watchRes.ok) return null;
+    const html = await watchRes.text();
+
+    const marker = '"captionTracks":';
+    const idx = html.indexOf(marker);
+    if (idx === -1) return null;
+
+    const arrStart = html.indexOf('[', idx);
+    if (arrStart === -1) return null;
+    let depth = 0;
+    let arrEnd = -1;
+    let inString = false;
+    let escaped = false;
+    for (let i = arrStart; i < html.length; i++) {
+      const c = html[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (c === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (c === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (!inString) {
+        if (c === '[') depth++;
+        else if (c === ']') {
+          depth--;
+          if (depth === 0) {
+            arrEnd = i + 1;
+            break;
+          }
+        }
+      }
+    }
+    if (arrEnd === -1) return null;
+
+    let tracks: any[] = [];
+    try {
+      tracks = JSON.parse(html.slice(arrStart, arrEnd));
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(tracks) || !tracks.length) return null;
+
+    const pick =
+      tracks.find((t) => t.languageCode === 'ja' && t.kind !== 'asr') ||
+      tracks.find((t) => String(t.languageCode || '').startsWith('ja')) ||
+      tracks.find((t) => t.languageCode === 'en' && t.kind !== 'asr') ||
+      tracks.find((t) => String(t.languageCode || '').startsWith('en')) ||
+      tracks[0];
+
+    if (!pick?.baseUrl) return null;
+    const baseUrl = String(pick.baseUrl).replace(/\\u0026/g, '&');
+
+    // Try JSON3 first
+    const j3Res = await fetch(`${baseUrl}&fmt=json3`);
+    if (j3Res.ok) {
+      const j3 = await j3Res.json().catch(() => null);
+      if (j3?.events && Array.isArray(j3.events)) {
+        const cues: { startSec: number; endSec: number; text: string }[] = [];
+        for (const ev of j3.events) {
+          if (!Array.isArray(ev.segs)) continue;
+          const text = decodeHtmlEntities(ev.segs.map((s: any) => s.utf8 || '').join(''));
+          if (!text) continue;
+          const startSec = Number(((ev.tStartMs || 0) / 1000).toFixed(2));
+          const endSec = Number(
+            (startSec + Math.max(1.5, (ev.dDurationMs || 2500) / 1000)).toFixed(2)
+          );
+          cues.push({ startSec, endSec, text });
+        }
+        if (cues.length) {
+          return {
+            lang: String(pick.languageCode || 'ja'),
+            isJapanese: String(pick.languageCode || '').startsWith('ja'),
+            cues,
+          };
+        }
+      }
+    }
+
+    // Fallback XML timedtext
+    const xmlRes = await fetch(baseUrl);
+    if (!xmlRes.ok) return null;
+    const xml = await xmlRes.text();
+    const cues: { startSec: number; endSec: number; text: string }[] = [];
+    const textRe = /<text\b([^>]*)>([\s\S]*?)<\/text>/g;
+    let m: RegExpExecArray | null;
+    while ((m = textRe.exec(xml)) !== null) {
+      const startMatch = m[1].match(/start="([^"]+)"/);
+      const durMatch = m[1].match(/dur="([^"]+)"/);
+      const startSec = Number(parseFloat(startMatch?.[1] || '0').toFixed(2));
+      const dur = parseFloat(durMatch?.[1] || '2.5');
+      const text = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ''));
+      if (text) {
+        cues.push({ startSec, endSec: Number((startSec + dur).toFixed(2)), text });
+      }
+    }
+    if (!cues.length) return null;
+
+    return {
+      lang: String(pick.languageCode || 'ja'),
+      isJapanese: String(pick.languageCode || '').startsWith('ja'),
+      cues,
+    };
+  }
+
+  // 8c. Theatre Video Immersion Transcription & Translation (YouTube Captions + Gemini)
+  app.post('/api/ai/theatre-transcribe', async (req, res) => {
+    try {
+      const youtubeUrl = String(req.body?.youtubeUrl || '').trim();
+      const customSubtitles = String(req.body?.customSubtitles || '').trim();
+      const videoId = extractYoutubeId(youtubeUrl);
+      if (!videoId) {
+        return res.status(400).json({ error: 'Please paste a valid YouTube video URL or 11-character ID.' });
+      }
+
+      const oembed = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+
+      const title = String(oembed?.title || `YouTube Video (${videoId})`);
+      const author = String(oembed?.author_name || 'YouTube');
+
+      let rawCues: { startSec: number; endSec: number; text: string }[] = [];
+      let captionLanguage = 'ja';
+      let isJapaneseSource = true;
+      let captionSource: 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video' = 'youtube-ja';
+
+      if (customSubtitles) {
+        rawCues = parseCustomSubtitles(customSubtitles);
+        isJapaneseSource = rawCues.some((c) => /[\u3040-\u30ff\u4e00-\u9faf]/.test(c.text));
+        captionLanguage = isJapaneseSource ? 'ja' : 'en';
+        captionSource = 'custom-subtitles';
+      } else {
+        const yt = await fetchYoutubeCaptions(videoId).catch(() => null);
+        if (yt && yt.cues.length) {
+          rawCues = yt.cues.slice(0, 48);
+          captionLanguage = yt.lang;
+          isJapaneseSource = yt.isJapanese;
+          captionSource = yt.isJapanese ? 'youtube-ja' : 'youtube-translated';
+        } else {
+          captionSource = 'gemini-video';
+          captionLanguage = 'ja';
+        }
+      }
+
+      const ai = getGeminiClient();
+
+      if (captionSource === 'gemini-video') {
+        try {
+          const videoPrompt = `Video title: "${title}" (${author}). Listen closely to the spoken Japanese audio dialogue in this video. Transcribe up to 40 important spoken Japanese dialogue lines spanning the video with accurate startSec and endSec timestamps (in seconds), natural Japanese text (ja using standard kanji/kana), natural Hepburn romaji (ascii only), accurate English translation (en), and up to 4 notable kanji/vocab keywords present in each line. Order lines chronologically by startSec.`;
+
+          const interaction = await ai.interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            input: [
+              {
+                type: 'video',
+                uri: `https://www.youtube.com/watch?v=${videoId}`,
+                resolution: 'low',
+              },
+              {
+                type: 'text',
+                text: videoPrompt,
+              },
+            ],
+            system_instruction:
+              'You are an expert Japanese-English anime & media audio transcriber and translator for Japanese language learners. Transcribe what is actually spoken in the Japanese audio track with accurate timestamps in seconds. Never hallucinate random lines if speech is absent; return strictly valid JSON matching the schema.',
+            generation_config: {
+              thinking_level: 'minimal',
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  items: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        idx: { type: 'integer' },
+                        startSec: { type: 'number' },
+                        endSec: { type: 'number' },
+                        ja: { type: 'string' },
+                        romaji: { type: 'string' },
+                        en: { type: 'string' },
+                        keywords: { type: 'array', items: { type: 'string' } },
+                      },
+                      required: ['idx', 'startSec', 'endSec', 'ja', 'romaji', 'en', 'keywords'],
+                    },
+                  },
+                },
+                required: ['items'],
+              },
+            },
+            store: false,
+          });
+
+          const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+          const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+          const cues = rawItems
+            .map((row: any, idx: number) => {
+              const startSec = Math.max(0, Number(row.startSec) || 0);
+              const endSec = Math.max(startSec + 1, Number(row.endSec) || startSec + 3);
+              const ja = String(row.ja || '').trim();
+              if (!ja) return null;
+              return {
+                id: `cue-${idx}`,
+                startSec: Number(startSec.toFixed(2)),
+                endSec: Number(endSec.toFixed(2)),
+                ja,
+                romaji: String(row.romaji || kanaToRomaji(ja)),
+                en: String(row.en || ''),
+                keywords: Array.isArray(row.keywords) ? row.keywords.slice(0, 4).map(String) : [],
+              };
+            })
+            .filter((x: any): x is NonNullable<typeof x> => x !== null)
+            .sort((a: any, b: any) => a.startSec - b.startSec);
+
+          if (!cues.length) {
+            return res.status(422).json({
+              error:
+                'No clear Japanese spoken dialogue was detected in this video. Try another Japanese-dubbed episode or paste .srt/.vtt subtitles below.',
+              videoId,
+              title,
+              author,
+            });
+          }
+
+          return res.json({
+            videoId,
+            title,
+            author,
+            captionLanguage,
+            captionSource,
+            cues,
+          });
+        } catch (videoErr) {
+          const msg = videoErr instanceof Error ? videoErr.message : String(videoErr);
+          if (msg.includes('exceeds the maximum number of tokens')) {
+            return res.status(422).json({
+              error: `"${title}" is too long for direct AI audio transcription (multi-hour compilations exceed Gemini's 1M token window). Please paste a single-episode YouTube link (under ~90 min) or paste .srt/.vtt subtitles below.`,
+              videoId,
+              title,
+              author,
+            });
+          }
+          if (msg.includes('no supported video format') || msg.includes('cannot be processed')) {
+            return res.status(422).json({
+              error:
+                'This YouTube video stream could not be accessed directly (it may be private, region-restricted, or disabled for external processing). Try another episode link or paste .srt/.vtt subtitles below.',
+              videoId,
+              title,
+              author,
+            });
+          }
+          throw videoErr;
+        }
+      }
+
+      const cuePayload = rawCues.map((c, idx) => ({ idx, text: c.text }));
+
+      const prompt = isJapaneseSource
+        ? `Video title: "${title}" (${author}). For each Japanese subtitle line below, provide natural Hepburn romaji, accurate English translation, and up to 4 notable Japanese kanji/vocab keywords present in the line. Preserve idx exactly.`
+        : `Video title: "${title}" (${author}). The YouTube captions below are in ${captionLanguage}. For each line, provide natural spoken Japanese anime/dialogue translation in kanji+kana (ja), Hepburn romaji, polished English (en), and up to 4 notable Japanese kanji/vocab keywords. Preserve idx exactly.`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: `${prompt}\n\nLines JSON:\n${JSON.stringify(cuePayload)}`,
+        system_instruction:
+          'You are an expert Japanese-English anime & media translator for language learners. Return strictly valid JSON matching the schema.',
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    idx: { type: 'integer' },
+                    ja: { type: 'string' },
+                    romaji: { type: 'string' },
+                    en: { type: 'string' },
+                    keywords: { type: 'array', items: { type: 'string' } },
+                  },
+                  required: ['idx', 'ja', 'romaji', 'en', 'keywords'],
+                },
+              },
+            },
+            required: ['items'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+      const byIdx = new Map<number, any>();
+      for (const row of Array.isArray(parsed.items) ? parsed.items : []) {
+        byIdx.set(Number(row.idx), row);
+      }
+
+      const cues = rawCues.map((c, idx) => {
+        const aiRow = byIdx.get(idx);
+        const jaText = isJapaneseSource ? c.text : String(aiRow?.ja || c.text);
+        return {
+          id: `cue-${idx}`,
+          startSec: c.startSec,
+          endSec: c.endSec,
+          ja: jaText,
+          romaji: String(aiRow?.romaji || kanaToRomaji(jaText)),
+          en: String(aiRow?.en || (isJapaneseSource ? '' : c.text)),
+          keywords: Array.isArray(aiRow?.keywords) ? aiRow.keywords.slice(0, 4) : [],
+        };
+      });
+
+      res.json({
+        videoId,
+        title,
+        author,
+        captionLanguage,
+        captionSource,
+        cues,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to transcribe YouTube video',
+      });
+    }
   });
 
   // Vite / Static Frontend

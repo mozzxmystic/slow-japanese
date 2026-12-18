@@ -163,5 +163,39 @@ export interface StrokeOrderData {
 
 export type AppTheme = 'yellow' | 'blue';
 
+export interface KanjiFinderCandidate {
+  kanji: string;
+  reading: string;
+  quickMeaning: string;
+  confidenceNote: string;
+  jlptLevel?: JlptLevel | null;
+}
+
+export interface KanjiFinderResponse {
+  mode: 'photo' | 'draw';
+  detectedText: string;
+  candidates: KanjiFinderCandidate[];
+}
+
+export interface TheatreCue {
+  id: string;
+  startSec: number;
+  endSec: number;
+  ja: string;
+  romaji: string;
+  en: string;
+  keywords: string[];
+}
+
+export interface TheatreTranscriptResponse {
+  videoId: string;
+  title: string;
+  author: string;
+  captionLanguage: string;
+  captionSource: 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video';
+  cues: TheatreCue[];
+}
+
+
 
 

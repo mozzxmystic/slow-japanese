@@ -135,17 +135,18 @@ export const KanjiDuckHunt: React.FC<KanjiDuckHuntProps> = ({
   useEffect(() => {
     if (gameState !== 'PLAYING') return;
     const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          setGameState('GAME_OVER');
-          onLogStudyMinutes(4);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [gameState, onLogStudyMinutes]);
+  }, [gameState]);
+
+  // End game cleanly when timer reaches zero
+  useEffect(() => {
+    if (gameState === 'PLAYING' && timeLeft <= 0) {
+      setGameState('GAME_OVER');
+      onLogStudyMinutes(4);
+    }
+  }, [gameState, timeLeft, onLogStudyMinutes]);
 
   useEffect(() => {
     if (score > highScore) {
@@ -175,15 +176,13 @@ export const KanjiDuckHunt: React.FC<KanjiDuckHuntProps> = ({
       spawnRound(pool);
     } else {
       soundEffects.play('miss');
+      const nextLives = Math.max(0, lives - 1);
       setCombo(1);
-      setLives((l) => {
-        const next = l - 1;
-        if (next <= 0) {
-          setGameState('GAME_OVER');
-          onLogStudyMinutes(3);
-        }
-        return next;
-      });
+      setLives(nextLives);
+      if (nextLives <= 0) {
+        setGameState('GAME_OVER');
+        onLogStudyMinutes(3);
+      }
       setFeedback(
         `Missed! 「${duck.kanji.kanji}」 means "${duck.kanji.meanings.slice(0, 2).join(', ')}"`
       );

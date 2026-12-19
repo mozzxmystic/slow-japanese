@@ -253,4 +253,106 @@
   animation: splashBarFill 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* =========================================================================
+   Yellow Theme Splash Screen: nihongo flash (Garganta + Heroic Bolt + Cero)
+   ========================================================================= */
+.font-montserrat-logo {
+  font-family: 'Montserrat', sans-serif;
+  font-weight: 800;
+}
 
+.font-poppins-slogan {
+  font-family: 'Poppins', sans-serif;
+  font-weight: 500;
+}
+
+/* Main bolt: streaks from off-screen right -> locks at center (105px) -> zips left (0px) */
+@keyframes heroicBoltPath {
+  0%   { opacity: 0; transform: translate(340px, -16px) scale(1.25) skewX(-24deg); }
+  30%  { opacity: 1; transform: translate(102px, 0px) scale(1.16) skewX(4deg); }
+  38%  { opacity: 1; transform: translate(105px, 0px) scale(1.15) skewX(0deg); }
+  64%  { opacity: 1; transform: translate(105px, 0px) scale(1.15) skewX(0deg); }
+  88%  { opacity: 1; transform: translate(-5px, 0px) scale(1.03) skewX(8deg); }
+  100% { opacity: 1; transform: translate(0px, 0px) scale(1) skewX(0deg); }
+}
+
+/* Shadow 1: trails slightly on entry, then catches up & holds right at center (105px) */
+@keyframes heroicShadowOne {
+  0%   { opacity: 0; transform: translate(395px, -16px) scale(1.25) skewX(-28deg); }
+  26%  { opacity: 0.72; transform: translate(132px, 0px) scale(1.16) skewX(-12deg); }
+  38%  { opacity: 0.65; transform: translate(105px, 0px) scale(1.15) skewX(0deg); }
+  64%  { opacity: 0.65; transform: translate(105px, 0px) scale(1.15) skewX(0deg); }
+  88%  { opacity: 0.35; transform: translate(14px, 0px) scale(1.03) skewX(10deg); }
+  100% { opacity: 0; transform: translate(0px, 0px) scale(1) skewX(0deg); }
+}
+
+/* Shadow 2: trails further on entry, then snaps into exact same center point (105px) */
+@keyframes heroicShadowTwo {
+  0%   { opacity: 0; transform: translate(450px, -16px) scale(1.25) skewX(-32deg); }
+  26%  { opacity: 0.5; transform: translate(160px, 0px) scale(1.16) skewX(-18deg); }
+  38%  { opacity: 0.45; transform: translate(105px, 0px) scale(1.15) skewX(0deg); }
+  64%  { opacity: 0.45; transform: translate(105px, 0px) scale(1.15) skewX(0deg); }
+  88%  { opacity: 0.2; transform: translate(28px, 0px) scale(1.03) skewX(12deg); }
+  100% { opacity: 0; transform: translate(0px, 0px) scale(1) skewX(0deg); }
+}
+
+/* Lightning-speed whip entrance with horizontal stretch & snap */
+@keyframes lightningWordWhip {
+  0%   { opacity: 0; transform: translateX(-48px) scaleX(1.35) skewX(-18deg); filter: blur(4px); }
+  65%  { opacity: 1; transform: translateX(5px) scaleX(0.96) skewX(6deg); filter: blur(0px); }
+  100% { opacity: 1; transform: translateX(0px) scaleX(1) skewX(0deg); filter: blur(0px); }
+}
+
+@keyframes wordRise {
+  0%   { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ceroBoltCharge {
+  0%   { transform: translate(-50%, -50%) scale(0); opacity: 0; }
+  60%  { transform: translate(-50%, -50%) scale(1.4); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(0.95); opacity: 1; }
+}
+
+@keyframes ceroBoltFire {
+  0%   { transform: translate(-10%, -50%) scaleX(0.05) scaleY(0.08); opacity: 1; }
+  30%  { transform: translate(-10%, -50%) scaleX(1.4) scaleY(0.24); opacity: 1; }
+  100% { transform: translate(-10%, -50%) scaleX(1.8) scaleY(22); opacity: 1; }
+}
+
+.anim-bolt-hero {
+  opacity: 0;
+  animation: heroicBoltPath 0.92s cubic-bezier(0.16, 1, 0.3, 1) 0.12s forwards;
+}
+
+.anim-bolt-shadow-1 {
+  opacity: 0;
+  animation: heroicShadowOne 0.92s cubic-bezier(0.16, 1, 0.3, 1) 0.12s forwards;
+}
+
+.anim-bolt-shadow-2 {
+  opacity: 0;
+  animation: heroicShadowTwo 0.92s cubic-bezier(0.16, 1, 0.3, 1) 0.12s forwards;
+}
+
+.anim-nihongo-whip {
+  opacity: 0;
+  animation: lightningWordWhip 0.28s cubic-bezier(0.16, 1, 0.3, 1) 0.84s forwards;
+}
+
+.anim-flash-whip {
+  opacity: 0;
+  animation: lightningWordWhip 0.28s cubic-bezier(0.16, 1, 0.3, 1) 0.92s forwards;
+}
+
+.anim-s1 { opacity: 0; animation: wordRise 0.25s ease-out 1.15s forwards; }
+.anim-s2 { opacity: 0; animation: wordRise 0.25s ease-out 1.29s forwards; }
+.anim-s3 { opacity: 0; animation: wordRise 0.25s ease-out 1.43s forwards; }
+
+.cero-orb {
+  animation: ceroBoltCharge 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cero-beam {
+  animation: ceroBoltFire 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

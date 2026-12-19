@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AppTheme } from '../types/lms';
 
 interface SplashScreenProps {
@@ -6,6 +6,191 @@ interface SplashScreenProps {
   appTheme?: AppTheme;
   isEmbeddedPreview?: boolean;
 }
+
+const GARGANTA_COLUMNS = [
+  { delay: 130, duration: 360, line: true },
+  { delay: 55, duration: 320, line: false },
+  { delay: 165, duration: 380, line: true },
+  { delay: 25, duration: 300, line: false },
+  { delay: 85, duration: 340, line: true },
+  { delay: 0, duration: 280, line: false },
+  { delay: 40, duration: 310, line: true },
+  { delay: 15, duration: 290, line: false },
+  { delay: 105, duration: 350, line: true },
+  { delay: 45, duration: 315, line: false },
+  { delay: 150, duration: 370, line: true },
+  { delay: 75, duration: 330, line: false },
+];
+
+const YellowFlashSplash: React.FC<{
+  onFinish: () => void;
+  isEmbeddedPreview: boolean;
+}> = ({ onFinish, isEmbeddedPreview }) => {
+  const [phase, setPhase] = useState<'closed' | 'open' | 'ceroCharge' | 'ceroBlast' | 'done'>(
+    'closed'
+  );
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+
+  useEffect(() => {
+    // 1. Rip open the Bleach Garganta gate & trigger the heroic bolt arrival
+    const tOpen = window.setTimeout(() => setPhase('open'), 60);
+    // 2. Charge White Cero directly on the lightning bolt at 1.85s
+    const tCharge = window.setTimeout(() => setPhase('ceroCharge'), 1850);
+    // 3. Fire blinding White Cero beam from the bolt at 2.15s
+    const tBlast = window.setTimeout(() => setPhase('ceroBlast'), 2150);
+    // 4. Unmount into main app at 2.75s
+    const tDone = window.setTimeout(() => {
+      setPhase('done');
+      onFinishRef.current();
+    }, 2750);
+
+    return () => {
+      window.clearTimeout(tOpen);
+      window.clearTimeout(tCharge);
+      window.clearTimeout(tBlast);
+      window.clearTimeout(tDone);
+    };
+  }, []);
+
+  if (phase === 'done') return null;
+
+  const isGateOpen = phase !== 'closed';
+  const isFiringCero = phase === 'ceroBlast';
+
+  return (
+    <div
+      className={`${
+        isEmbeddedPreview ? 'absolute' : 'fixed'
+      } inset-0 z-50 flex items-center justify-center bg-[#FFD21E] overflow-hidden select-none`}
+    >
+      {/* Centered Logo + Slogan Lockup */}
+      <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 scale-[0.88] origin-center">
+        <div className="flex items-center justify-center gap-1.5">
+          {/* Lightning Bolt Container (Anchors Heroic Trail + Cero Blast directly on the bolt) */}
+          <div className="relative w-12 h-20 shrink-0 flex items-center justify-center">
+            {/* Static Bolt + Afterimage Trails fade out as Cero blasts so the beam stays pure white */}
+            <div
+              className={`absolute inset-0 transition-all duration-300 ease-out ${
+                isFiringCero ? 'opacity-0 scale-[1.06] blur-[3px]' : 'opacity-100'
+              }`}
+            >
+              {/* Afterimage Trail 2 */}
+              <svg
+                className="absolute inset-0 w-12 h-20 anim-bolt-shadow-2 pointer-events-none"
+                viewBox="0 0 60 100"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
+              </svg>
+              {/* Afterimage Trail 1 */}
+              <svg
+                className="absolute inset-0 w-12 h-20 anim-bolt-shadow-1 pointer-events-none"
+                viewBox="0 0 60 100"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
+              </svg>
+              {/* Main White Lightning Bolt */}
+              <svg
+                className="relative w-12 h-20 anim-bolt-hero"
+                viewBox="0 0 60 100"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
+              </svg>
+            </div>
+
+            {/* White Cero Charging Orb directly on the Lightning Bolt */}
+            {phase === 'ceroCharge' && (
+              <div className="absolute left-1/2 top-1/2 z-30 w-11 h-11 rounded-full bg-white pointer-events-none cero-orb shadow-[0_0_24px_12px_rgba(255,255,255,1),0_0_55px_25px_rgba(255,255,255,0.85)]" />
+            )}
+
+            {/* White Cero Beam firing right from the Lightning Bolt across the screen */}
+            {isFiringCero && (
+              <div className="absolute left-1/2 top-1/2 z-30 w-[140vw] h-16 bg-white pointer-events-none origin-left cero-beam shadow-[0_0_40px_20px_rgba(255,255,255,1),0_0_95px_45px_rgba(255,255,255,0.9)]" />
+            )}
+          </div>
+
+          {/* Wordmark whipping in at lightning speed right after bolt reaches left */}
+          <div
+            className={`flex flex-col items-start text-left font-montserrat-logo text-[#141414] text-[40px] sm:text-[44px] tracking-[-0.03em] transition-all duration-300 ease-out ${
+              isFiringCero ? 'opacity-0 scale-[1.06] blur-[3px]' : 'opacity-100'
+            }`}
+          >
+            <span
+              className={
+                isGateOpen ? 'anim-nihongo-whip leading-[1.08] pb-1' : 'opacity-0 leading-[1.08] pb-1'
+              }
+            >
+              nihongo
+            </span>
+            <span
+              className={
+                isGateOpen ? 'anim-flash-whip leading-[1.0] -mt-1.5' : 'opacity-0 leading-[1.0] -mt-1.5'
+              }
+            >
+              flash
+            </span>
+          </div>
+        </div>
+
+        {/* Slogan */}
+        <div
+          className={`mt-3.5 flex items-center justify-center gap-2 font-poppins-slogan text-[14px] text-[#141414] tracking-wide transition-all duration-300 ease-out ${
+            isFiringCero ? 'opacity-0 scale-[1.06] blur-[3px]' : 'opacity-100'
+          }`}
+        >
+          <span className={isGateOpen ? 'anim-s1' : 'opacity-0'}>Fast.</span>
+          <span className={isGateOpen ? 'anim-s2' : 'opacity-0'}>Free.</span>
+          <span className={isGateOpen ? 'anim-s3' : 'opacity-0'}>Fluent.</span>
+        </div>
+      </div>
+
+      {/* ENTRANCE: Bleach Garganta Black Dimensional Gate */}
+      <div className="absolute inset-0 z-20 flex pointer-events-none">
+        {GARGANTA_COLUMNS.map((col, idx) => (
+          <div key={idx} className="relative flex-1 h-full">
+            <div
+              style={{
+                transitionDelay: isGateOpen ? `${col.delay}ms` : '0ms',
+                transitionDuration: `${col.duration}ms`,
+                transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+              className={`absolute inset-x-[-0.5px] top-0 h-1/2 bg-[#080808] origin-top transition-transform ${
+                isGateOpen ? 'scale-y-0' : 'scale-y-100'
+              }`}
+            />
+            <div
+              style={{
+                transitionDelay: isGateOpen ? `${col.delay}ms` : '0ms',
+                transitionDuration: `${col.duration}ms`,
+                transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+              className={`absolute inset-x-[-0.5px] bottom-0 h-1/2 bg-[#080808] origin-bottom transition-transform ${
+                isGateOpen ? 'scale-y-0' : 'scale-y-100'
+              }`}
+            />
+            {col.line && (
+              <div
+                style={{
+                  transitionDelay: isGateOpen ? `${col.delay + 60}ms` : '0ms',
+                  transitionDuration: `${col.duration + 80}ms`,
+                }}
+                className={`absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-[1.5px] bg-[#080808] origin-center transition-transform ease-out ${
+                  isGateOpen ? 'scale-y-0' : 'scale-y-100'
+                }`}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 const FLOATING_CHARS: { ch: string; pos: string; delay: string }[] = [
   { ch: 'あ', pos: 'top-[17%] left-[15%]', delay: '0s' },
@@ -19,13 +204,11 @@ const FLOATING_CHARS: { ch: string; pos: string; delay: string }[] = [
   { ch: '語', pos: 'top-[41%] right-[15%]', delay: '0.5s' },
 ];
 
-export const SplashScreen: React.FC<SplashScreenProps> = ({
-  onFinish,
-  appTheme = 'blue',
-  isEmbeddedPreview = false,
-}) => {
+const BlueYukkuriSplash: React.FC<{
+  onFinish: () => void;
+  isEmbeddedPreview: boolean;
+}> = ({ onFinish, isEmbeddedPreview }) => {
   const [fading, setFading] = useState(false);
-  const isBlue = appTheme === 'blue';
 
   useEffect(() => {
     const fadeTimer = setTimeout(() => setFading(true), 1650);
@@ -41,8 +224,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     setTimeout(onFinish, 220);
   };
 
-  const lineStroke = isBlue ? 'rgba(255,255,255,0.34)' : 'rgba(24,24,27,0.22)';
-  const cloudStroke = isBlue ? 'rgba(255,255,255,0.28)' : 'rgba(24,24,27,0.18)';
+  const lineStroke = 'rgba(255,255,255,0.34)';
+  const cloudStroke = 'rgba(255,255,255,0.28)';
 
   return (
     <div
@@ -55,11 +238,9 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       }}
       className={`${
         isEmbeddedPreview ? 'absolute' : 'fixed'
-      } inset-0 z-50 flex flex-col items-center justify-between overflow-hidden select-none cursor-pointer transition-opacity duration-300 ${
-        isBlue
-          ? 'bg-gradient-to-b from-[#256BFF] via-[#1B5AF0] to-[#1346CA] text-white'
-          : 'bg-gradient-to-b from-[#FFE047] via-[#FFD21E] to-[#F5BC00] text-zinc-950'
-      } ${fading ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
+      } inset-0 z-50 flex flex-col items-center justify-between overflow-hidden select-none cursor-pointer transition-opacity duration-300 bg-gradient-to-b from-[#256BFF] via-[#1B5AF0] to-[#1346CA] text-white ${
+        fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
     >
       {/* Top-Right SVG Seigaiha Waves + Top-Left Cloud */}
       <svg
@@ -122,9 +303,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           <span
             key={item.ch}
             style={{ animationDelay: item.delay }}
-            className={`absolute ${item.pos} jp-font text-xl sm:text-2xl font-extrabold splash-enter ${
-              isBlue ? 'text-white/80' : 'text-zinc-900/65'
-            }`}
+            className={`absolute ${item.pos} jp-font text-xl sm:text-2xl font-extrabold splash-enter text-white/80`}
           >
             {item.ch}
           </span>
@@ -136,11 +315,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
       {/* Center Hero: Official App Icon + Brand Title + Tagline */}
       <div className="relative z-10 flex flex-col items-center text-center px-6 splash-enter">
-        <div
-          className={`w-28 h-28 sm:w-32 sm:h-32 rounded-[2rem] overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.22)] ring-4 ${
-            isBlue ? 'ring-white/25' : 'ring-zinc-950/10'
-          }`}
-        >
+        <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-[2rem] overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.22)] ring-4 ring-white/25">
           <img
             src="/assets/aistudio/image_ae216f88_3bf239f6.jpg"
             alt="yukkuri snail icon"
@@ -151,25 +326,13 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         <h1 className="mt-6 text-4xl sm:text-5xl font-extrabold tracking-tight leading-none">
           yukkuri
         </h1>
-        <p
-          className={`mt-2.5 text-sm sm:text-base font-medium tracking-wide ${
-            isBlue ? 'text-white/90' : 'text-zinc-900/85'
-          }`}
-        >
+        <p className="mt-2.5 text-sm sm:text-base font-medium tracking-wide text-white/90">
           Slow Japanese, at Your Pace
         </p>
 
         {/* Subtle Loading Indicator */}
-        <div
-          className={`mt-7 w-24 h-1 rounded-full overflow-hidden ${
-            isBlue ? 'bg-white/25' : 'bg-zinc-950/15'
-          }`}
-        >
-          <div
-            className={`h-full rounded-full splash-progress ${
-              isBlue ? 'bg-white' : 'bg-zinc-950'
-            }`}
-          />
+        <div className="mt-7 w-24 h-1 rounded-full overflow-hidden bg-white/25">
+          <div className="h-full rounded-full splash-progress bg-white" />
         </div>
       </div>
 
@@ -220,14 +383,24 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           />
         </svg>
 
-        <div
-          className={`text-xs font-bold tracking-wide -mt-1 ${
-            isBlue ? 'text-white/85' : 'text-zinc-900/80'
-          }`}
-        >
+        <div className="text-xs font-bold tracking-wide -mt-1 text-white/85">
           by nihongo flash
         </div>
       </div>
     </div>
   );
 };
+
+export const SplashScreen: React.FC<SplashScreenProps> = ({
+  onFinish,
+  appTheme = 'yellow',
+  isEmbeddedPreview = false,
+}) => {
+  if (appTheme === 'blue') {
+    return (
+      <BlueYukkuriSplash onFinish={onFinish} isEmbeddedPreview={isEmbeddedPreview} />
+    );
+  }
+  return <YellowFlashSplash onFinish={onFinish} isEmbeddedPreview={isEmbeddedPreview} />;
+};
+

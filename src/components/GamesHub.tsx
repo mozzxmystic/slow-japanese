@@ -3,10 +3,12 @@ import { ArrowLeft, Gamepad2, Sparkles } from 'lucide-react';
 import type { JlptLevel } from '../types/lms';
 import { KanjiFlashcards } from './KanjiFlashcards';
 import { KanjiDuckHunt } from './KanjiDuckHunt';
+import { KanjiTileMatch } from './KanjiTileMatch';
+import { SoundGuessGame } from './SoundGuessGame';
 import { LetterTracing } from './LetterTracing';
 import { TheatreImmersion } from './TheatreImmersion';
 
-export type GameKind = 'hub' | 'flashcards' | 'duckhunt' | 'tracing' | 'theatre';
+export type GameKind = 'hub' | 'flashcards' | 'duckhunt' | 'tiles' | 'sound' | 'tracing' | 'theatre';
 
 interface GamesHubProps {
   highScore: number;
@@ -113,6 +115,106 @@ const TheatreGameIcon: React.FC = () => (
     {/* TV Stand */}
     <rect x="31" y="62" width="18" height="4" rx="2" fill="#18181B" />
     <rect x="24" y="65" width="32" height="4" rx="2" fill="#3F3F46" />
+  </svg>
+);
+
+const KanjiTilesGameIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    {/* Top-left Kanji Tile */}
+    <rect
+      x="11"
+      y="14"
+      width="30"
+      height="30"
+      rx="8"
+      fill="#FFD21E"
+      stroke="#18181B"
+      strokeWidth="2.5"
+    />
+    <text
+      x="26"
+      y="30"
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize="16"
+      fontWeight="800"
+      fill="#18181B"
+    >
+      氷
+    </text>
+    {/* Bottom-right Meaning Tile */}
+    <rect
+      x="39"
+      y="36"
+      width="30"
+      height="30"
+      rx="8"
+      fill="#FFFFFF"
+      stroke="#18181B"
+      strokeWidth="2.5"
+    />
+    <text
+      x="54"
+      y="51.5"
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize="10.5"
+      fontWeight="800"
+      fill="#18181B"
+    >
+      ice
+    </text>
+    {/* Connecting Match Badge */}
+    <circle cx="40" cy="40" r="7.5" fill="#22C55E" stroke="#18181B" strokeWidth="2" />
+    <path
+      d="M36.8 40 L39 42.3 L43.3 37.8"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const SoundGuessGameIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    {/* Speaker Box / Megaphone Body */}
+    <path
+      d="M15 31 H27 L42 19 V61 L27 49 H15 C12.8 49 11 47.2 11 45 V35 C11 32.8 12.8 31 15 31 Z"
+      fill="#FFD21E"
+      stroke="#18181B"
+      strokeWidth="2.5"
+      strokeLinejoin="round"
+    />
+    {/* Accent Band */}
+    <rect
+      x="15"
+      y="33.5"
+      width="8"
+      height="13"
+      rx="2"
+      fill="#FFFFFF"
+      stroke="#18181B"
+      strokeWidth="1.8"
+    />
+    {/* Sound Waves */}
+    <path
+      d="M50 31 C54.5 34.5 54.5 45.5 50 49"
+      fill="none"
+      stroke="#18181B"
+      strokeWidth="2.8"
+      strokeLinecap="round"
+    />
+    <path
+      d="M57 24 C65 31 65 49 57 56"
+      fill="none"
+      stroke="#4F46E5"
+      strokeWidth="2.8"
+      strokeLinecap="round"
+    />
+    {/* Musical / Kana Speech Dot */}
+    <circle cx="66" cy="22" r="5" fill="#22C55E" stroke="#18181B" strokeWidth="2" />
   </svg>
 );
 
@@ -360,7 +462,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
   const renderVisitedActivities = () => (
     <>
       {visitedGames.has('flashcards') && (
-        <div className={activeGame === 'flashcards' ? 'block' : 'hidden'}>
+        <div className={activeGame === 'flashcards' ? 'flex-1 flex flex-col' : 'hidden'}>
           <KanjiFlashcards
             masteredKanji={masteredKanji}
             onToggleMastered={onToggleMastered}
@@ -370,10 +472,28 @@ export const GamesHub: React.FC<GamesHubProps> = ({
         </div>
       )}
       {visitedGames.has('duckhunt') && (
-        <div className={activeGame === 'duckhunt' ? 'block' : 'hidden'}>
+        <div className={activeGame === 'duckhunt' ? 'flex-1 flex flex-col' : 'hidden'}>
           <KanjiDuckHunt
             highScore={highScore}
             onSaveHighScore={onSaveHighScore}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+          />
+        </div>
+      )}
+      {visitedGames.has('tiles') && (
+        <div className={activeGame === 'tiles' ? 'flex-1 flex flex-col' : 'hidden'}>
+          <KanjiTileMatch
+            masteredKanji={masteredKanji}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+          />
+        </div>
+      )}
+      {visitedGames.has('sound') && (
+        <div className={activeGame === 'sound' ? 'flex-1 flex flex-col' : 'hidden'}>
+          <SoundGuessGame
+            isActive={isVisible && activeGame === 'sound'}
             onLogStudyMinutes={onLogStudyMinutes}
             layoutMode={layoutMode}
           />
@@ -403,40 +523,17 @@ export const GamesHub: React.FC<GamesHubProps> = ({
 
   if (activeGame !== 'hub') {
     return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
+      <div className="space-y-2.5 flex-1 flex flex-col">
+        <div className="flex items-center">
           <button
             type="button"
             onClick={() => selectGame('hub')}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
+            aria-label="Back to Games"
+            title="Back to Games"
+            className="w-9 h-9 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-900 flex items-center justify-center shrink-0 transition-colors active:scale-[0.96]"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to Games</span>
           </button>
-
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                { id: 'flashcards', label: 'Flashcards' },
-                { id: 'duckhunt', label: 'Duck Hunt' },
-                { id: 'tracing', label: 'Tracing' },
-                { id: 'theatre', label: 'Theatre' },
-              ] as const
-            ).map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() => selectGame(g.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
-                  activeGame === g.id
-                    ? 'bg-[#FFD21E] text-zinc-950'
-                    : 'bg-white border border-zinc-200 text-zinc-600'
-                }`}
-              >
-                {g.label}
-              </button>
-            ))}
-          </div>
         </div>
 
         {renderVisitedActivities()}
@@ -480,7 +577,7 @@ export const GamesHub: React.FC<GamesHubProps> = ({
       <div className="space-y-3">
         <h2 className="text-sm font-extrabold text-zinc-900">Choose a Game or Activity</h2>
 
-        <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-4'} gap-3.5`}>
+        <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'} gap-3.5`}>
           {/* Card 1: Kanji Flashcards */}
           <button
             type="button"
@@ -521,6 +618,50 @@ export const GamesHub: React.FC<GamesHubProps> = ({
               </div>
               <div className="text-[11px] font-bold text-sky-700 mt-2 tabular-nums">
                 Best: {highScore} pts →
+              </div>
+            </div>
+          </button>
+
+          {/* Card 3: Kanji Tile Match */}
+          <button
+            type="button"
+            onClick={() => selectGame('tiles')}
+            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            <div className="w-full h-24 rounded-2xl bg-purple-50 flex items-center justify-center">
+              <KanjiTilesGameIcon />
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Kanji Tiles
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Pair kanji with its meaning
+              </div>
+              <div className="text-[11px] font-bold text-purple-700 mt-2">
+                Match Pairs →
+              </div>
+            </div>
+          </button>
+
+          {/* Card 4: Sound Quiz */}
+          <button
+            type="button"
+            onClick={() => selectGame('sound')}
+            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            <div className="w-full h-24 rounded-2xl bg-indigo-50 flex items-center justify-center">
+              <SoundGuessGameIcon />
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Sound Quiz
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Listen & guess the Japanese word
+              </div>
+              <div className="text-[11px] font-bold text-indigo-700 mt-2">
+                Train Your Ear →
               </div>
             </div>
           </button>

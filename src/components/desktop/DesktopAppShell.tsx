@@ -650,7 +650,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
       )}
 
       {visitedTabs.has('games') && (
-        <div className={!showCourseOverlay && activeTab === 'games' ? 'block' : 'hidden'}>
+        <div className={!showCourseOverlay && activeTab === 'games' ? 'min-h-[calc(100vh-10rem)] flex flex-col' : 'hidden'}>
           <GamesHub
             highScore={stats.duckHighScore}
             masteredKanji={masteredKanji}
@@ -677,7 +677,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
 
   const sidebarLinks: { id: DesktopTab; label: string; icon: React.ReactNode }[] = [
     { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
-    { id: 'learn', label: 'Learn Scripts', icon: <GraduationCap className="w-4 h-4" /> },
+    { id: 'learn', label: 'Learn', icon: <GraduationCap className="w-4 h-4" /> },
     { id: 'mycourses', label: 'Courses N5–N1', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'games', label: 'Games', icon: <Gamepad2 className="w-4 h-4" /> },
     { id: 'exams', label: 'JLPT Exams', icon: <FileCheck2 className="w-4 h-4" /> },

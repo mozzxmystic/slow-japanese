@@ -272,12 +272,54 @@ async function startServer() {
     }
   });
 
-  // 3. OpenJLPT Vocabulary Search / Browse (supports ALL or N5–N1 + pagination)
+  const LEVEL_RANK: Record<string, number> = { N5: 0, N4: 1, N3: 2, N2: 3, N1: 4 };
+  const enCollator = new Intl.Collator('en', {
+    usage: 'sort',
+    sensitivity: 'base',
+    ignorePunctuation: true,
+  });
+  const jaCollator = new Intl.Collator('ja', {
+    usage: 'sort',
+    sensitivity: 'base',
+    ignorePunctuation: true,
+  });
+
+  function escapeRegExp(str: string): string {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function normalizeSearch(str: string): string {
+    return String(str || '').trim().toLowerCase().normalize('NFKC');
+  }
+
+  function scoreEnglishText(rawText: string, q: string, wordBoundaryRe: RegExp | null): number {
+    const text = normalizeSearch(rawText);
+    if (!text) return 99;
+    if (text === q) return 1;
+    const stripped = text.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/^to\s+/, '').trim();
+    if (stripped === q) return 2;
+    if (wordBoundaryRe && wordBoundaryRe.test(text)) return 3;
+    if (text.startsWith(q)) return 4;
+    if (text.includes(q)) return 5;
+    return 99;
+  }
+
+  function scoreJapaneseOrRomaji(rawText: string, q: string, wordBoundaryRe: RegExp | null): number {
+    const text = normalizeSearch(rawText);
+    if (!text) return 99;
+    if (text === q) return 0;
+    if (wordBoundaryRe && wordBoundaryRe.test(text)) return 2.5;
+    if (text.startsWith(q)) return 3.5;
+    if (text.includes(q)) return 5;
+    return 99;
+  }
+
+  // 3. OpenJLPT Vocabulary Search / Browse (supports ALL or N5–N1 + pagination + relevance ranking)
   app.get('/api/opensource/vocab', async (req, res) => {
     try {
       const requested = normalizeLevel(String(req.query.level || 'N5'));
       const targetLevels: JlptLevel[] = requested === 'ALL' ? [...LEVELS] : [requested];
-      const q = String(req.query.q || '').trim().toLowerCase();
+      const q = normalizeSearch(String(req.query.q || ''));
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 60));
 
@@ -292,16 +334,63 @@ async function startServer() {
       );
       const vocab = lists.flat();
 
-      const filtered = q
-        ? vocab.filter(
-            (v) =>
-              v.word?.toLowerCase().includes(q) ||
-              v.reading?.includes(q) ||
-              v.romaji?.toLowerCase().includes(q) ||
-              v.other_forms?.some((f: string) => f.toLowerCase().includes(q)) ||
-              v.meanings?.some((m: string) => m.toLowerCase().includes(q))
-          )
-        : vocab;
+      let filtered: any[];
+      if (q) {
+        const isAsciiWord = /^[a-z0-9\s'-]+$/i.test(q);
+        const wordBoundaryRe = isAsciiWord ? new RegExp(`(^|[^a-z0-9])${escapeRegExp(q)}([^a-z0-9]|$)`, 'i') : null;
+        const scored: { item: any; score: number; meaningLen: number; levelRank: number }[] = [];
+
+        for (const v of vocab) {
+          let best = Math.min(
+            scoreJapaneseOrRomaji(v.word, q, wordBoundaryRe),
+            scoreJapaneseOrRomaji(v.reading, q, wordBoundaryRe),
+            scoreJapaneseOrRomaji(v.romaji, q, wordBoundaryRe)
+          );
+
+          if (Array.isArray(v.other_forms)) {
+            for (const f of v.other_forms) {
+              best = Math.min(best, scoreJapaneseOrRomaji(f, q, wordBoundaryRe));
+            }
+          }
+
+          let bestMeaningLen = 999;
+          if (Array.isArray(v.meanings)) {
+            for (let i = 0; i < v.meanings.length; i++) {
+              const m = String(v.meanings[i] || '');
+              const ms = scoreEnglishText(m, q, wordBoundaryRe);
+              // Give slight boost when primary meaning (index 0) matches
+              const adjusted = ms < 99 ? ms + (i === 0 ? 0 : 0.15) : 99;
+              if (adjusted < best || (adjusted === best && m.length < bestMeaningLen)) {
+                best = adjusted;
+                bestMeaningLen = m.length;
+              }
+            }
+          }
+
+          if (best < 99) {
+            const firstMeaningLen = String(v.meanings?.[0] || '').length;
+            scored.push({
+              item: v,
+              score: best,
+              meaningLen: bestMeaningLen < 999 ? bestMeaningLen : firstMeaningLen,
+              levelRank: LEVEL_RANK[v.level] ?? 9,
+            });
+          }
+        }
+
+        scored.sort((a, b) => {
+          if (a.score !== b.score) return a.score - b.score;
+          if (a.meaningLen !== b.meaningLen) return a.meaningLen - b.meaningLen;
+          if (a.levelRank !== b.levelRank) return a.levelRank - b.levelRank;
+          const jaCmp = jaCollator.compare(a.item.reading || a.item.word || '', b.item.reading || b.item.word || '');
+          if (jaCmp !== 0) return jaCmp;
+          return enCollator.compare(a.item.romaji || '', b.item.romaji || '');
+        });
+
+        filtered = scored.map((s) => s.item);
+      } else {
+        filtered = vocab;
+      }
 
       res.json({ total: filtered.length, items: filtered.slice(offset, offset + limit) });
     } catch (err) {
@@ -309,12 +398,12 @@ async function startServer() {
     }
   });
 
-  // 3b. OpenJLPT Grammar Library Search / Browse (ALL or N5–N1)
+  // 3b. OpenJLPT Grammar Library Search / Browse (ALL or N5–N1 + relevance ranking)
   app.get('/api/opensource/grammar', async (req, res) => {
     try {
       const requested = normalizeLevel(String(req.query.level || 'ALL'));
       const targetLevels: JlptLevel[] = requested === 'ALL' ? [...LEVELS] : [requested];
-      const q = String(req.query.q || '').trim().toLowerCase();
+      const q = normalizeSearch(String(req.query.q || ''));
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 50));
 
@@ -329,17 +418,46 @@ async function startServer() {
       );
       const grammar = lists.flat();
 
-      const filtered = q
-        ? grammar.filter(
-            (g) =>
-              g.pattern?.toLowerCase().includes(q) ||
-              g.romaji?.toLowerCase().includes(q) ||
-              kanaToRomaji(g.pattern || '').toLowerCase().includes(q) ||
-              g.meaning?.toLowerCase().includes(q) ||
-              g.formation?.toLowerCase().includes(q) ||
-              g.notes?.toLowerCase().includes(q)
-          )
-        : grammar;
+      let filtered: any[];
+      if (q) {
+        const isAsciiWord = /^[a-z0-9\s'-]+$/i.test(q);
+        const wordBoundaryRe = isAsciiWord ? new RegExp(`(^|[^a-z0-9])${escapeRegExp(q)}([^a-z0-9]|$)`, 'i') : null;
+        const scored: { item: any; score: number; levelRank: number }[] = [];
+
+        for (const g of grammar) {
+          const pRomaji = kanaToRomaji(g.pattern || '');
+          let best = Math.min(
+            scoreJapaneseOrRomaji(g.pattern, q, wordBoundaryRe),
+            scoreJapaneseOrRomaji(g.romaji, q, wordBoundaryRe),
+            scoreJapaneseOrRomaji(pRomaji, q, wordBoundaryRe),
+            scoreEnglishText(g.meaning, q, wordBoundaryRe)
+          );
+          if (best === 99) {
+            const formScore = scoreEnglishText(g.formation, q, wordBoundaryRe);
+            const noteScore = scoreEnglishText(g.notes, q, wordBoundaryRe);
+            if (formScore < 99 || noteScore < 99) best = 6;
+          }
+          if (best < 99) {
+            scored.push({
+              item: g,
+              score: best,
+              levelRank: LEVEL_RANK[g.level] ?? 9,
+            });
+          }
+        }
+
+        scored.sort((a, b) => {
+          if (a.score !== b.score) return a.score - b.score;
+          if (a.levelRank !== b.levelRank) return a.levelRank - b.levelRank;
+          const jaCmp = jaCollator.compare(a.item.pattern || '', b.item.pattern || '');
+          if (jaCmp !== 0) return jaCmp;
+          return enCollator.compare(a.item.meaning || '', b.item.meaning || '');
+        });
+
+        filtered = scored.map((s) => s.item);
+      } else {
+        filtered = grammar;
+      }
 
       res.json({ total: filtered.length, items: filtered.slice(offset, offset + limit) });
     } catch (err) {
@@ -460,6 +578,90 @@ async function startServer() {
       });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Jukugo lookup failed' });
+    }
+  });
+
+  // 3d. Jisho.org (JMdict) Live Dictionary Lookup for Everyday / Non-JLPT Native Phrases
+  app.get('/api/opensource/jmdict', async (req, res) => {
+    try {
+      const rawQ = String(req.query.q || '').trim();
+      if (!rawQ || rawQ.length < 2) {
+        return res.json({ query: rawQ, items: [] });
+      }
+      const normalized = normalizeSearch(rawQ);
+      const cacheKey = `jisho:words:${normalized}`;
+      const jishoRes = await fetchJsonCached<any>(cacheKey, [
+        `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(rawQ)}`,
+      ]);
+
+      const rawItems = Array.isArray(jishoRes?.data) ? jishoRes.data : [];
+      const items = rawItems
+        .slice(0, 20)
+        .map((entry: any, idx: number) => {
+          const primaryJp = Array.isArray(entry.japanese) ? entry.japanese[0] || {} : {};
+          const word = String(primaryJp.word || primaryJp.reading || '').trim();
+          const reading = String(primaryJp.reading || primaryJp.word || '').trim();
+          if (!word) return null;
+
+          const otherForms: string[] = [];
+          if (Array.isArray(entry.japanese)) {
+            for (let i = 1; i < entry.japanese.length && otherForms.length < 4; i++) {
+              const alt = entry.japanese[i];
+              const form = String(alt?.word || alt?.reading || '').trim();
+              if (form && form !== word && !otherForms.includes(form)) {
+                otherForms.push(form);
+              }
+            }
+          }
+
+          const meanings: string[] = [];
+          const posSet = new Set<string>();
+          if (Array.isArray(entry.senses)) {
+            for (const sense of entry.senses.slice(0, 3)) {
+              if (Array.isArray(sense.english_definitions)) {
+                for (const def of sense.english_definitions.slice(0, 3)) {
+                  const d = String(def || '').trim();
+                  if (d && !meanings.includes(d) && meanings.length < 6) {
+                    meanings.push(d);
+                  }
+                }
+              }
+              if (Array.isArray(sense.parts_of_speech)) {
+                for (const p of sense.parts_of_speech.slice(0, 2)) {
+                  const cleanPos = String(p || '').replace(/\s*\([^)]*\)/g, '').trim();
+                  if (cleanPos && posSet.size < 2) posSet.add(cleanPos);
+                }
+              }
+            }
+          }
+
+          if (meanings.length === 0) return null;
+
+          const jlptTag = Array.isArray(entry.jlpt) && entry.jlpt.length > 0
+            ? String(entry.jlpt[0]).replace(/^jlpt-/, '').toUpperCase()
+            : undefined;
+
+          return {
+            id: `jmdict-${String(entry.slug || word)}-${idx}`,
+            word,
+            reading,
+            romaji: kanaToRomaji(reading),
+            meanings,
+            pos: Array.from(posSet),
+            jlpt: jlptTag,
+            isCommon: Boolean(entry.is_common),
+            otherForms,
+          };
+        })
+        .filter(Boolean);
+
+      res.json({ query: rawQ, items });
+    } catch (err) {
+      res.status(200).json({
+        query: String(req.query.q || '').trim(),
+        items: [],
+        warning: err instanceof Error ? err.message : 'JMdict lookup unavailable',
+      });
     }
   });
 

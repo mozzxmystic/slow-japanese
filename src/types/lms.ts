@@ -50,6 +50,18 @@ export interface JukugoEntry {
   isCommon?: boolean;
 }
 
+export interface JmdictEntry {
+  id: string;
+  word: string;
+  reading: string;
+  romaji: string;
+  meanings: string[];
+  pos: string[];
+  jlpt?: string;
+  isCommon?: boolean;
+  otherForms?: string[];
+}
+
 export interface KanjiEntry {
   kanji: string;
   level: JlptLevel;

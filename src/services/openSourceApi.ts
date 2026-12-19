@@ -2,6 +2,7 @@ import type {
   CourseItem,
   JlptLevel,
   JlptQuestion,
+  JmdictEntry,
   JukugoEntry,
   KanjiEntry,
   KanjiFinderResponse,
@@ -69,6 +70,14 @@ export const openSourceApi = {
   getJukugo(q: string): Promise<{ query: string; items: (JukugoEntry & { exactMatch?: boolean })[] }> {
     return fetchApiJson<{ query: string; items: (JukugoEntry & { exactMatch?: boolean })[] }>(
       `/api/opensource/jukugo?q=${encodeURIComponent(q)}`
+    );
+  },
+
+  searchJmdict(q: string): Promise<{ query: string; items: JmdictEntry[] }> {
+    return fetchApiJson<{ query: string; items: JmdictEntry[] }>(
+      `/api/opensource/jmdict?q=${encodeURIComponent(q)}`,
+      undefined,
+      15000
     );
   },
 

@@ -15,6 +15,7 @@ import {
 import { openSourceApi } from '../services/openSourceApi';
 import type {
   JlptLevel,
+  JmdictEntry,
   JukugoEntry,
   KanjiEntry,
   OpenJlptGrammarItem,
@@ -89,6 +90,10 @@ export const VocabGrammarLibrary: React.FC<VocabGrammarLibraryProps> = ({
   const [jukugoItems, setJukugoItems] = useState<(JukugoEntry & { exactMatch?: boolean })[]>([]);
   const [jukugoLoading, setJukugoLoading] = useState(false);
 
+  // Jisho / JMdict everyday Japanese lookup state
+  const [jmdictItems, setJmdictItems] = useState<JmdictEntry[]>([]);
+  const [jmdictLoading, setJmdictLoading] = useState(false);
+
   // Grammar state
   const [grammarItems, setGrammarItems] = useState<OpenJlptGrammarItem[]>([]);
   const [grammarTotal, setGrammarTotal] = useState(0);
@@ -153,6 +158,26 @@ export const VocabGrammarLibrary: React.FC<VocabGrammarLibraryProps> = ({
     } else {
       setJukugoItems([]);
       setJukugoLoading(false);
+    }
+
+    if (debouncedQuery.length >= 2) {
+      setJmdictLoading(true);
+      openSourceApi
+        .searchJmdict(debouncedQuery)
+        .then((res) => {
+          if (!active) return;
+          setJmdictItems(res.items);
+        })
+        .catch(() => {
+          if (!active) return;
+          setJmdictItems([]);
+        })
+        .finally(() => {
+          if (active) setJmdictLoading(false);
+        });
+    } else {
+      setJmdictItems([]);
+      setJmdictLoading(false);
     }
 
     return () => {
@@ -255,6 +280,15 @@ export const VocabGrammarLibrary: React.FC<VocabGrammarLibraryProps> = ({
     () => (mode === 'vocab' ? QUICK_VOCAB_SUGGESTIONS : QUICK_GRAMMAR_SUGGESTIONS),
     [mode]
   );
+
+  const uniqueJmdictItems = useMemo(() => {
+    if (!jmdictItems.length) return [];
+    const seen = new Set(vocabItems.map((v) => `${v.word}::${v.reading}`));
+    const seenWords = new Set(vocabItems.map((v) => v.word));
+    return jmdictItems.filter(
+      (item) => !seen.has(`${item.word}::${item.reading}`) && !seenWords.has(item.word)
+    );
+  }, [jmdictItems, vocabItems]);
 
   const activeTotal = mode === 'vocab' ? vocabTotal : grammarTotal;
   const activeCount = mode === 'vocab' ? vocabItems.length : grammarItems.length;
@@ -484,6 +518,8 @@ export const VocabGrammarLibrary: React.FC<VocabGrammarLibraryProps> = ({
             <div className="bg-white rounded-3xl p-8 border border-zinc-200 text-center text-xs text-zinc-500">
               {jukugoItems.length > 0
                 ? `No exact OpenJLPT vocabulary match for "${debouncedQuery}", see the KanjiAPI.dev Jukugo matches above.`
+                : uniqueJmdictItems.length > 0
+                ? `No exact OpenJLPT vocabulary match for "${debouncedQuery}" in ${level === 'ALL' ? 'N5–N1' : level} — see Jisho / JMdict everyday matches below.`
                 : `No vocabulary matched "${debouncedQuery}" in ${level === 'ALL' ? 'N5–N1' : level}.`}
             </div>
           ) : (
@@ -646,6 +682,131 @@ export const VocabGrammarLibrary: React.FC<VocabGrammarLibraryProps> = ({
                     ? 'Loading more words...'
                     : `Load More Words (${(vocabTotal - vocabItems.length).toLocaleString()} remaining)`}
                 </button>
+              )}
+            </div>
+          )}
+
+          {/* Jisho / JMdict Everyday & Non-JLPT Results */}
+          {debouncedQuery.length >= 2 && (jmdictLoading || uniqueJmdictItems.length > 0) && (
+            <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-zinc-950">
+                    Everyday Japanese &amp; Phrases (Jisho / JMdict)
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    Includes common native expressions and words outside the OpenJLPT deck
+                  </p>
+                </div>
+                {jmdictLoading ? (
+                  <span className="text-[11px] font-semibold text-zinc-400">Searching JMdict...</span>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-700 text-[10px] font-extrabold tabular-nums">
+                    {uniqueJmdictItems.length} more
+                  </span>
+                )}
+              </div>
+
+              {uniqueJmdictItems.length > 0 && (
+                <div className="space-y-2.5">
+                  {uniqueJmdictItems.map((item) => {
+                    const kanjis = extractUniqueKanji(item.word);
+                    const jlptLevel =
+                      item.jlpt && ['N5', 'N4', 'N3', 'N2', 'N1'].includes(item.jlpt)
+                        ? (item.jlpt as JlptLevel)
+                        : undefined;
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-2xl bg-[#FAF9F5] p-3.5 border border-zinc-200 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <span className="jp-font text-base sm:text-lg font-extrabold text-zinc-950">
+                                {item.word}
+                              </span>
+                              {item.reading && item.reading !== item.word && (
+                                <span className="jp-font text-xs font-bold text-amber-700">
+                                  {item.reading}
+                                </span>
+                              )}
+                              {item.romaji && (
+                                <span className="text-[11px] font-semibold text-zinc-500">
+                                  [{item.romaji}]
+                                </span>
+                              )}
+                              {jlptLevel && (
+                                <span className="px-2 py-0.5 rounded-full bg-zinc-950 text-white text-[10px] font-extrabold">
+                                  {jlptLevel}
+                                </span>
+                              )}
+                              {item.isCommon && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                                  Common
+                                </span>
+                              )}
+                              {item.pos.slice(0, 2).map((p) => (
+                                <span
+                                  key={p}
+                                  className="px-2 py-0.5 rounded-full bg-white border border-zinc-200 text-zinc-600 text-[10px] font-semibold"
+                                >
+                                  {p}
+                                </span>
+                              ))}
+                            </div>
+
+                            <div className="text-xs sm:text-sm font-semibold text-zinc-800 leading-snug">
+                              {item.meanings.join('; ')}
+                            </div>
+
+                            {item.otherForms && item.otherForms.length > 0 && (
+                              <div className="text-[11px] text-zinc-500">
+                                Also written:{' '}
+                                <span className="jp-font font-semibold text-zinc-700">
+                                  {item.otherForms.join(' · ')}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => speakJapanese(item.reading || item.word)}
+                            title="Hear pronunciation"
+                            className="w-8 h-8 rounded-full bg-[#FFD21E] hover:bg-amber-400 text-zinc-950 flex items-center justify-center shrink-0 transition-colors"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {kanjis.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-200/70">
+                            <span className="text-[10px] font-extrabold uppercase text-zinc-400">
+                              Inspect Kanji:
+                            </span>
+                            {kanjis.map((ch) => {
+                              const learned = masteredKanji.includes(ch);
+                              return (
+                                <button
+                                  key={ch}
+                                  type="button"
+                                  onClick={() => void openKanjiInspector(ch, jlptLevel)}
+                                  className="px-2 py-0.5 rounded-lg bg-white hover:bg-[#FFD21E]/50 border border-zinc-200 text-[11px] font-bold text-zinc-900 flex items-center gap-1"
+                                >
+                                  <span className="jp-font">{ch}</span>
+                                  {learned && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}

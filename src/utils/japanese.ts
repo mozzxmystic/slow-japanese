@@ -68,13 +68,13 @@ export function stripFurigana(text = ''): string {
   return text.replace(/\{([^|]+)\|[^}]+\}/g, '$1');
 }
 
-export function speakJapanese(text: string): void {
+export function speakJapanese(text: string, rate = 0.92): void {
   try {
     if (typeof window === 'undefined' || !window.speechSynthesis || !text) return;
     window.speechSynthesis.cancel();
     const utt = new SpeechSynthesisUtterance(stripFurigana(text));
     utt.lang = 'ja-JP';
-    utt.rate = 0.92;
+    utt.rate = rate;
     window.speechSynthesis.speak(utt);
   } catch {
     // SpeechSynthesis unavailable

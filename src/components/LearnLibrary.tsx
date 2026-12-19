@@ -340,15 +340,77 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
   };
 
   const filteredKanji = useMemo(() => {
-    const q = kanjiSearch.trim().toLowerCase();
+    const q = kanjiSearch.trim().toLowerCase().normalize('NFKC');
     if (!q) return kanjiList;
-    return kanjiList.filter(
-      (k) =>
-        k.kanji.includes(q) ||
-        k.meanings.some((m) => m.toLowerCase().includes(q)) ||
-        k.kunReadings.some((r) => r.romaji.toLowerCase().includes(q) || r.kana.includes(q)) ||
-        k.onReadings.some((r) => r.romaji.toLowerCase().includes(q) || r.kana.includes(q))
-    );
+
+    const isAsciiWord = /^[a-z0-9\s'-]+$/i.test(q);
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const wordBoundaryRe = isAsciiWord
+      ? new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i')
+      : null;
+    const enCollator = new Intl.Collator('en', {
+      usage: 'sort',
+      sensitivity: 'base',
+      ignorePunctuation: true,
+    });
+    const jaCollator = new Intl.Collator('ja', {
+      usage: 'sort',
+      sensitivity: 'base',
+      ignorePunctuation: true,
+    });
+    const levelRank: Record<string, number> = { N5: 0, N4: 1, N3: 2, N2: 3, N1: 4 };
+
+    const scoreText = (raw: string, isReading: boolean): number => {
+      const text = (raw || '').trim().toLowerCase().normalize('NFKC');
+      if (!text) return 99;
+      const clean = isReading ? text.replace(/[.\-]/g, '') : text;
+      if (clean === q || text === q) return isReading ? 0.2 : 1;
+      if (wordBoundaryRe && wordBoundaryRe.test(clean)) return 3;
+      if (clean.startsWith(q)) return 4;
+      if (clean.includes(q)) return 5;
+      return 99;
+    };
+
+    const scored: { k: KanjiEntry; score: number; meaningLen: number }[] = [];
+    for (const k of kanjiList) {
+      let best = k.kanji === q ? 0 : k.kanji.includes(q) ? 2 : 99;
+      let bestMeaningLen = 999;
+
+      k.meanings.forEach((m, idx) => {
+        const s = scoreText(m, false);
+        const adj = s < 99 ? s + (idx === 0 ? 0 : 0.15) : 99;
+        if (adj < best || (adj === best && m.length < bestMeaningLen)) {
+          best = adj;
+          bestMeaningLen = m.length;
+        }
+      });
+      k.kunReadings.forEach((r) => {
+        best = Math.min(best, scoreText(r.romaji, true), scoreText(r.kana, true));
+      });
+      k.onReadings.forEach((r) => {
+        best = Math.min(best, scoreText(r.romaji, true), scoreText(r.kana, true));
+      });
+
+      if (best < 99) {
+        scored.push({
+          k,
+          score: best,
+          meaningLen: bestMeaningLen < 999 ? bestMeaningLen : (k.meanings[0]?.length ?? 999),
+        });
+      }
+    }
+
+    scored.sort((a, b) => {
+      if (a.score !== b.score) return a.score - b.score;
+      if (a.meaningLen !== b.meaningLen) return a.meaningLen - b.meaningLen;
+      const lr = (levelRank[a.k.level] ?? 9) - (levelRank[b.k.level] ?? 9);
+      if (lr !== 0) return lr;
+      const jaCmp = jaCollator.compare(a.k.kanji, b.k.kanji);
+      if (jaCmp !== 0) return jaCmp;
+      return enCollator.compare(a.k.meanings[0] || '', b.k.meanings[0] || '');
+    });
+
+    return scored.map((s) => s.k);
   }, [kanjiList, kanjiSearch]);
 
   const jumpToTracing = (ch: string, returnTarget?: TracingReturnTarget) => {

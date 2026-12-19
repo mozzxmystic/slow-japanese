@@ -803,7 +803,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       )}
 
       {visitedTabs.has('games') && (
-        <div className={!showCourseOverlay && activeTab === 'games' ? 'p-4 block' : 'hidden'}>
+        <div className={!showCourseOverlay && activeTab === 'games' ? 'p-4 pb-2 flex-1 shrink-0 flex flex-col' : 'hidden'}>
           <GamesHub
             highScore={stats.duckHighScore}
             masteredKanji={masteredKanji}
@@ -909,7 +909,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
   return (
     <div
-      className={`bg-[#FAF9F5] ${
+      className={`bg-[#FAF9F5] flex flex-col ${
         isEmbeddedPreview ? 'h-full overflow-y-auto no-scrollbar pb-24' : 'min-h-screen pb-24'
       }`}
     >

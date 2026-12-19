@@ -39,6 +39,10 @@ service cloud.firestore {
       );
     }
 
+    function isCurriculumEditor() {
+      return isVerifiedUser() && request.auth.token.email == 'nihongoflashevent@gmail.com';
+    }
+
     function isValidLevel(level) {
       return level is string && level in ['N5', 'N4', 'N3', 'N2', 'N1'];
     }
@@ -284,7 +288,7 @@ service cloud.firestore {
       allow update: if isValidId(courseId)
         && isVerifiedUser()
         && isValidCourse(incoming())
-        && (existing().authorId == request.auth.uid || existing().coverType == 'openjlpt' || isAdmin())
+        && (existing().authorId == request.auth.uid || isAdmin() || (existing().coverType == 'openjlpt' && incoming().coverType == 'openjlpt' && isCurriculumEditor()))
         && incoming().courseId == existing().courseId
         && incoming().authorId == existing().authorId
         && incoming().createdAt == existing().createdAt
@@ -314,11 +318,11 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/courses/$(courseId))
-          && (parentCourse(courseId).authorId == request.auth.uid || isAdmin());
+          && (parentCourse(courseId).authorId == request.auth.uid || isAdmin() || (parentCourse(courseId).coverType == 'openjlpt' && isCurriculumEditor()));
         allow update: if isValidId(courseId) && isValidId(lessonId)
           && isVerifiedUser()
           && isValidLesson(incoming())
-          && (parentCourse(courseId).authorId == request.auth.uid || isAdmin())
+          && (parentCourse(courseId).authorId == request.auth.uid || isAdmin() || (parentCourse(courseId).coverType == 'openjlpt' && isCurriculumEditor()))
           && incoming().lessonId == existing().lessonId
           && incoming().courseId == existing().courseId
           && incoming().authorId == existing().authorId
@@ -327,7 +331,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'duration', 'orderIndex', 'contentText', 'openJlptRef', 'updatedAt']);
         allow delete: if isValidId(courseId) && isValidId(lessonId)
           && isVerifiedUser()
-          && (parentCourse(courseId).authorId == request.auth.uid || isAdmin());
+          && (parentCourse(courseId).authorId == request.auth.uid || isAdmin() || (parentCourse(courseId).coverType == 'openjlpt' && isCurriculumEditor()));
 
         match /media/{mediaId} {
           allow get: if isValidId(courseId) && isValidId(lessonId) && isValidId(mediaId) && (
@@ -349,10 +353,10 @@ service cloud.firestore {
             && incoming().authorId == request.auth.uid
             && incoming().createdAt == request.time
             && exists(/databases/$(database)/documents/courses/$(courseId)/lessons/$(lessonId))
-            && (parentCourse(courseId).authorId == request.auth.uid || isAdmin());
+            && (parentCourse(courseId).authorId == request.auth.uid || isAdmin() || (parentCourse(courseId).coverType == 'openjlpt' && isCurriculumEditor()));
           allow delete: if isValidId(courseId) && isValidId(lessonId) && isValidId(mediaId)
             && isVerifiedUser()
-            && (parentCourse(courseId).authorId == request.auth.uid || isAdmin());
+            && (parentCourse(courseId).authorId == request.auth.uid || isAdmin() || (parentCourse(courseId).coverType == 'openjlpt' && isCurriculumEditor()));
         }
       }
     }

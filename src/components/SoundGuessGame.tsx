@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Flag,
   Headphones,
   HelpCircle,
+  Infinity as InfinityIcon,
   RotateCcw,
   Sparkles,
   Volume2,
@@ -15,7 +17,7 @@ import { soundEffects, speakJapanese } from '../utils/japanese';
 import { GameLevelModal, type SelectableLevel } from './GameLevelModal';
 
 type AnswerMode = 'word' | 'meaning';
-type RoundLength = 10 | 15 | 20;
+type RoundLength = 'endless' | 10 | 15;
 
 interface SoundQuestion {
   target: OpenJlptVocabItem;
@@ -56,7 +58,8 @@ function getPrimaryMeaning(item: OpenJlptVocabItem): string {
 function buildQuestions(
   sourcePool: OpenJlptVocabItem[],
   count: RoundLength,
-  mode: AnswerMode
+  mode: AnswerMode,
+  avoidReading?: string
 ): SoundQuestion[] {
   const usable = sourcePool.filter(
     (item) =>
@@ -76,7 +79,20 @@ function buildQuestions(
     uniqueByReading.push(item);
   }
 
-  const targets = uniqueByReading.slice(0, Math.min(count, uniqueByReading.length));
+  // Avoid immediately repeating the previous word when refilling an endless deck
+  if (avoidReading && uniqueByReading.length > 1) {
+    const firstKey = getSpeakable(uniqueByReading[0]).toLowerCase();
+    if (firstKey === avoidReading.toLowerCase()) {
+      const swapIdx = 1 + Math.floor(Math.random() * (uniqueByReading.length - 1));
+      [uniqueByReading[0], uniqueByReading[swapIdx]] = [
+        uniqueByReading[swapIdx],
+        uniqueByReading[0],
+      ];
+    }
+  }
+
+  const targetCount = count === 'endless' ? uniqueByReading.length : Math.min(count, uniqueByReading.length);
+  const targets = uniqueByReading.slice(0, targetCount);
 
   return targets.map((target) => {
     const targetReading = getSpeakable(target).toLowerCase();
@@ -119,8 +135,8 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
 
   const [answerMode, setAnswerMode] = useState<AnswerMode>('word');
   const [pendingAnswerMode, setPendingAnswerMode] = useState<AnswerMode>('word');
-  const [roundLength, setRoundLength] = useState<RoundLength>(10);
-  const [pendingRoundLength, setPendingRoundLength] = useState<RoundLength>(10);
+  const [roundLength, setRoundLength] = useState<RoundLength>('endless');
+  const [pendingRoundLength, setPendingRoundLength] = useState<RoundLength>('endless');
   const [muted, setMuted] = useState(false);
 
   const [pool, setPool] = useState<OpenJlptVocabItem[]>([]);
@@ -284,9 +300,24 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
   const isCurrentCorrect =
     answered && currentQuestion !== null && selectedOptionId === currentQuestion.target.id;
 
-  const handleNext = useCallback(() => {
+  const advanceQuestion = useCallback(() => {
     clearAdvanceTimer();
     if (currentIndex + 1 >= questions.length) {
+      if (roundLength === 'endless' && pool.length >= 4) {
+        const lastReading = currentQuestion ? getSpeakable(currentQuestion.target) : undefined;
+        const nextBatch = buildQuestions(pool, 'endless', answerMode, lastReading);
+        if (nextBatch.length > 0) {
+          setQuestions(nextBatch);
+          setCurrentIndex(0);
+          setSelectedOptionId(null);
+          setShowHint(false);
+          setReplayCount(0);
+          if (isActiveRef.current) {
+            triggerSpeak(nextBatch[0].target, 'normal');
+          }
+          return;
+        }
+      }
       setCompleted(true);
       return;
     }
@@ -299,7 +330,14 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
     if (nextQ && isActiveRef.current) {
       triggerSpeak(nextQ.target, 'normal');
     }
-  }, [clearAdvanceTimer, currentIndex, questions, triggerSpeak]);
+  }, [clearAdvanceTimer, currentIndex, questions, roundLength, pool, currentQuestion, answerMode, triggerSpeak]);
+
+  const handleNext = advanceQuestion;
+
+  const handleFinishEndless = useCallback(() => {
+    clearAdvanceTimer();
+    setCompleted(true);
+  }, [clearAdvanceTimer]);
 
   const handleSelectOption = useCallback(
     (option: OpenJlptVocabItem) => {
@@ -312,7 +350,14 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
         soundEffects.play('hit');
         const bonus = showHint ? 50 : 100;
         const earned = bonus * combo;
-        setScore((prev) => prev + earned);
+        const nextScore = score + earned;
+        setScore(nextScore);
+        if (nextScore > bestScore) {
+          setBestScore(nextScore);
+          if (typeof window !== 'undefined') {
+            window.localStorage.setItem(BEST_SCORE_KEY, String(nextScore));
+          }
+        }
         setCombo((prev) => Math.min(5, prev + 1));
         setCorrectCount((prev) => prev + 1);
       } else {
@@ -323,19 +368,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
       clearAdvanceTimer();
       advanceTimerRef.current = window.setTimeout(() => {
         advanceTimerRef.current = null;
-        if (currentIndex + 1 >= questions.length) {
-          setCompleted(true);
-          return;
-        }
-        const nextIdx = currentIndex + 1;
-        setCurrentIndex(nextIdx);
-        setSelectedOptionId(null);
-        setShowHint(false);
-        setReplayCount(0);
-        const nextQ = questions[nextIdx];
-        if (nextQ && isActiveRef.current) {
-          triggerSpeak(nextQ.target, 'normal');
-        }
+        advanceQuestion();
       }, 1150);
     },
     [
@@ -345,10 +378,10 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
       showLevelModal,
       showHint,
       combo,
+      score,
+      bestScore,
       clearAdvanceTimer,
-      currentIndex,
-      questions,
-      triggerSpeak,
+      advanceQuestion,
     ]
   );
 
@@ -421,20 +454,31 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
           Round Length
         </div>
         <div className="grid grid-cols-3 gap-2">
-          {([10, 15, 20] as const).map((len) => {
-            const active = pendingRoundLength === len;
+          {(
+            [
+              { id: 'endless', label: '♾️' },
+              { id: 10, label: '10 Words' },
+              { id: 15, label: '15 Words' },
+            ] as const
+          ).map((opt) => {
+            const active = pendingRoundLength === opt.id;
             return (
               <button
-                key={len}
+                key={String(opt.id)}
                 type="button"
-                onClick={() => setPendingRoundLength(len)}
-                className={`py-2 px-2 rounded-xl border-2 text-xs font-bold transition-all active:scale-[0.97] ${
+                aria-label={opt.id === 'endless' ? 'Endless mode' : opt.label}
+                onClick={() => setPendingRoundLength(opt.id)}
+                className={`py-2 px-2 rounded-xl border-2 text-xs font-bold flex items-center justify-center transition-all active:scale-[0.97] ${
                   active
                     ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
                     : 'bg-[#FAF9F5] border-zinc-200 hover:border-zinc-950 text-zinc-800'
                 }`}
               >
-                {len} Words
+                {opt.id === 'endless' ? (
+                  <InfinityIcon className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />
+                ) : (
+                  opt.label
+                )}
               </button>
             );
           })}
@@ -503,7 +547,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
                       Round Complete!
                     </div>
                     <div className="text-xs text-zinc-700 mt-0.5 tabular-nums">
-                      Score: {score} pts · Best: {Math.max(bestScore, score)} pts · {correctCount}/{questions.length} ({accuracy}%)
+                      Score: {score} pts · Best: {Math.max(bestScore, score)} pts · {correctCount}/{answeredCount} ({accuracy}%)
                     </div>
                   </div>
                 </div>
@@ -585,6 +629,18 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
             <>
               {/* Audio Prompt Stage with Temporary Maru / Batsu Feedback Popup */}
               <div className="relative rounded-3xl bg-[#FAF9F5] border border-zinc-200 p-5 sm:p-6 flex flex-col items-center text-center gap-3.5 overflow-hidden">
+                {roundLength === 'endless' && answeredCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleFinishEndless}
+                    aria-label="Finish round and view score"
+                    title="Finish & view score"
+                    className="absolute top-3 left-3 w-8 h-8 rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-950 hover:text-zinc-950 flex items-center justify-center transition-colors"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={toggleSfx}
@@ -601,8 +657,16 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
 
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-zinc-200 text-[11px] font-bold text-zinc-700">
                   <Headphones className="w-3.5 h-3.5 text-amber-600" />
-                  <span>
-                    {currentIndex + 1}/{questions.length} · JLPT {currentQuestion.target.level}
+                  <span className="inline-flex items-center gap-1">
+                    {roundLength === 'endless' ? (
+                      <>
+                        <span>{answered ? answeredCount : answeredCount + 1} ·</span>
+                        <InfinityIcon className="w-3.5 h-3.5" strokeWidth={2.5} aria-hidden="true" />
+                        <span>· JLPT {currentQuestion.target.level}</span>
+                      </>
+                    ) : (
+                      `${currentIndex + 1}/${questions.length} · JLPT ${currentQuestion.target.level}`
+                    )}
                   </span>
                 </div>
 
@@ -673,7 +737,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
                     {isCurrentCorrect ? (
                       <>
                         <span
-                          className="w-16 h-16 rounded-full border-[6px] border-emerald-500 bg-white shadow-sm"
+                          className="w-16 h-16 rounded-full border-[6px] border-emerald-500 bg-transparent"
                           aria-hidden="true"
                         />
                         <span className="text-base font-extrabold text-emerald-700">

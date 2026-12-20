@@ -4,9 +4,9 @@ import {
   Clapperboard,
   FileText,
   Loader2,
+  Music,
   PenTool,
   Play,
-  Rabbit,
   Sparkles,
   Volume2,
   X,
@@ -40,7 +40,6 @@ interface TheatreSessionMemory {
   transcript: TheatreTranscriptResponse | null;
   currentTime: number;
   syncOffsetSec: number;
-  activeVariantId: string;
   showRomaji: boolean;
   showEnglish: boolean;
   autoScroll: boolean;
@@ -48,7 +47,7 @@ interface TheatreSessionMemory {
 
 interface TheatreVideoPrefs {
   syncOffsetSec?: number;
-  variantId?: string;
+  manualSync?: boolean;
 }
 
 const THEATRE_PREFS_KEY = 'kiiro_theatre_prefs_v1';
@@ -96,7 +95,6 @@ let theatreMemory: TheatreSessionMemory = {
   transcript: null,
   currentTime: 0,
   syncOffsetSec: 0,
-  activeVariantId: 'default',
   showRomaji: true,
   showEnglish: true,
   autoScroll: true,
@@ -187,7 +185,8 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
 
   const [currentTime, setCurrentTime] = useState(() => theatreMemory.currentTime);
   const [syncOffsetSec, setSyncOffsetSec] = useState(() => theatreMemory.syncOffsetSec);
-  const [activeVariantId, setActiveVariantId] = useState(() => theatreMemory.activeVariantId);
+  const [isPlayerPlaying, setIsPlayerPlaying] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState<'video' | 'music' | null>(null);
   const [showRomaji, setShowRomaji] = useState(() => theatreMemory.showRomaji);
   const [showEnglish, setShowEnglish] = useState(() => theatreMemory.showEnglish);
   const [autoScroll, setAutoScroll] = useState(() => theatreMemory.autoScroll);
@@ -215,7 +214,6 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
       transcript,
       currentTime,
       syncOffsetSec,
-      activeVariantId,
       showRomaji,
       showEnglish,
       autoScroll,
@@ -228,7 +226,6 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     transcript,
     currentTime,
     syncOffsetSec,
-    activeVariantId,
     showRomaji,
     showEnglish,
     autoScroll,
@@ -291,40 +288,6 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
         events: {
           onReady: () => {
             if (cancelled) return;
-            // YouTube blocks server-side duration scraping, so use the browser player's exact real duration
-            // to auto-pick the best-matching LRCLIB timing variant when the user has no saved preference yet.
-            try {
-              const realDur = playerRef.current?.getDuration?.();
-              const variants = transcript?.translatorVariants;
-              if (
-                typeof realDur === 'number' &&
-                realDur > 20 &&
-                variants &&
-                variants.length > 1
-              ) {
-                const saved = getVideoPrefs(transcript.videoId);
-                if (!saved.variantId && typeof saved.syncOffsetSec !== 'number') {
-                  let bestVar = variants[0];
-                  let bestDiff =
-                    bestVar.durationSec && bestVar.durationSec > 0
-                      ? Math.abs(bestVar.durationSec - realDur)
-                      : Number.POSITIVE_INFINITY;
-                  for (const v of variants) {
-                    if (!v.durationSec || v.durationSec <= 0) continue;
-                    const diff = Math.abs(v.durationSec - realDur);
-                    if (diff < bestDiff) {
-                      bestDiff = diff;
-                      bestVar = v;
-                    }
-                  }
-                  if (bestVar.id !== activeVariantId && bestDiff <= 4) {
-                    setActiveVariantId(bestVar.id);
-                  }
-                }
-              }
-            } catch {
-              // ignore if player duration not yet ready
-            }
             if (resumeTimeRef.current > 1) {
               try {
                 playerRef.current?.seekTo(resumeTimeRef.current, true);
@@ -335,8 +298,11 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
             readPlayerTime();
             ensurePolling();
           },
-          onStateChange: () => {
+          onStateChange: (event?: { data?: number }) => {
             if (cancelled) return;
+            if (typeof event?.data === 'number') {
+              setIsPlayerPlaying(event.data === 1);
+            }
             readPlayerTime();
             ensurePolling();
           },
@@ -346,6 +312,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
 
     return () => {
       cancelled = true;
+      setIsPlayerPlaying(false);
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (playerRef.current) {
         try {
@@ -358,20 +325,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     };
   }, [transcript?.videoId, playerMountId]);
 
-  const translatorVariants = useMemo(
-    () => transcript?.translatorVariants || [],
-    [transcript]
-  );
-
-  const activeVariant = useMemo(() => {
-    if (!translatorVariants.length) return null;
-    return translatorVariants.find((v) => v.id === activeVariantId) || translatorVariants[0];
-  }, [translatorVariants, activeVariantId]);
-
-  const activeCues = useMemo(
-    () => activeVariant?.cues || transcript?.cues || [],
-    [activeVariant, transcript]
-  );
+  const activeCues = useMemo(() => transcript?.cues || [], [transcript]);
 
   const effectiveTime = Math.max(0, currentTime + syncOffsetSec);
 
@@ -414,15 +368,34 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     const rounded = Math.round(nextOffset * 2) / 2;
     setSyncOffsetSec(rounded);
     if (transcript?.videoId) {
-      saveVideoPrefs(transcript.videoId, { syncOffsetSec: rounded });
+      saveVideoPrefs(transcript.videoId, { syncOffsetSec: rounded, manualSync: true });
     }
   };
 
-  const handleSelectVariant = (variantId: string) => {
-    setActiveVariantId(variantId);
-    setSyncOffsetSec(0);
-    if (transcript?.videoId) {
-      saveVideoPrefs(transcript.videoId, { variantId, syncOffsetSec: 0 });
+  const handleSwitchSourceMode = async (mode: 'video' | 'music') => {
+    if (!transcript || switchingMode) return;
+    const isCurrentlyMusic = transcript.captionSource === 'lrclib-lyrics';
+    if ((mode === 'music' && isCurrentlyMusic) || (mode === 'video' && !isCurrentlyMusic)) {
+      return;
+    }
+    setSwitchingMode(mode);
+    setErrorMsg('');
+    try {
+      const data = await openSourceApi.transcribeTheatreVideo(
+        youtubeUrl.trim() || `https://www.youtube.com/watch?v=${transcript.videoId}`,
+        undefined,
+        mode
+      );
+      setCategory(mode);
+      setTranscript(data);
+      const saved = getVideoPrefs(data.videoId);
+      if (!saved.manualSync) {
+        setSyncOffsetSec(typeof data.defaultSyncOffsetSec === 'number' ? data.defaultSyncOffsetSec : 0);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `Unable to switch to ${mode} mode.`);
+    } finally {
+      setSwitchingMode(null);
     }
   };
 
@@ -443,15 +416,16 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
         category
       );
       const saved = getVideoPrefs(data.videoId);
-      const validVariantId =
-        saved.variantId && data.translatorVariants?.some((v) => v.id === saved.variantId)
-          ? saved.variantId
-          : 'default';
+      const defaultOffset =
+        typeof data.defaultSyncOffsetSec === 'number' ? data.defaultSyncOffsetSec : 0;
       resumeTimeRef.current = 0;
       setTranscript(data);
-      setActiveVariantId(validVariantId);
       setCurrentTime(0);
-      setSyncOffsetSec(typeof saved.syncOffsetSec === 'number' ? saved.syncOffsetSec : 0);
+      setSyncOffsetSec(
+        saved.manualSync && typeof saved.syncOffsetSec === 'number'
+          ? saved.syncOffsetSec
+          : defaultOffset
+      );
       setShowFullTranscript(false);
       setShowChangeUrlBox(false);
       if (onLogStudyMinutes) onLogStudyMinutes(2);
@@ -583,8 +557,28 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
   const upcomingCue = !activeCue && upcomingCueIndex >= 0 ? activeCues[upcomingCueIndex] || null : null;
   const displayCue = activeCue || upcomingCue;
   const isShowingUpcoming = !activeCue && Boolean(upcomingCue);
+  const prevCueBeforeUpcoming =
+    isShowingUpcoming && upcomingCueIndex > 0 ? activeCues[upcomingCueIndex - 1] || null : null;
+  const gapBeforeUpcomingSec =
+    prevCueBeforeUpcoming && upcomingCue ? upcomingCue.startSec - prevCueBeforeUpcoming.endSec : 0;
+  const isIntroWait = isShowingUpcoming && upcomingCueIndex === 0;
+  const isBridgeWait = isShowingUpcoming && upcomingCueIndex > 0 && gapBeforeUpcomingSec >= 7;
+  const showWaitingIndicator = isIntroWait || isBridgeWait;
+  const secUntilNextCue = showWaitingIndicator && upcomingCue ? Math.max(0, upcomingCue.startSec - effectiveTime) : 0;
+  const isCountdownActive = showWaitingIndicator && secUntilNextCue <= 3.6;
+  const visibleDots = !showWaitingIndicator
+    ? 0
+    : !isCountdownActive
+    ? 3
+    : secUntilNextCue > 2.4
+    ? 3
+    : secUntilNextCue > 1.2
+    ? 2
+    : secUntilNextCue > 0.15
+    ? 1
+    : 0;
   const isMastered = lookupKanji ? masteredKanji.includes(lookupKanji.kanji) : false;
-  const isUsingBunny = Boolean(activeVariant && activeVariant.id !== 'default');
+  const isMusicSource = transcript?.captionSource === 'lrclib-lyrics';
 
   const renderUrlLoaderBox = (isSwitchBox: boolean) => (
     <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3">
@@ -708,9 +702,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                 <span className="font-bold text-zinc-800 truncate">{transcript.title}</span>
                 <span className="shrink-0 font-mono tabular-nums">
                   {formatTime(currentTime)} ·{' '}
-                  {isUsingBunny
-                    ? `${activeVariant?.label} Translator`
-                    : transcript.captionSource === 'lrclib-lyrics'
+                  {transcript.captionSource === 'lrclib-lyrics'
                     ? 'Lyrics API'
                     : transcript.captionSource === 'gemini-video'
                     ? 'Gemini 3.5'
@@ -725,21 +717,80 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
               {/* SWITCH POSITION: Either Single Live Line OR Full Scrollable Transcript */}
               {!showFullTranscript ? (
                 displayCue ? (
-                  <div className="rounded-2xl bg-[#FAF9F5] border border-zinc-200 p-3.5 space-y-1.5">
-                    {isShowingUpcoming && (
-                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">
-                        Next line at {formatTime(displayCue.startSec)}
+                  <div
+                    className={`rounded-2xl border p-3.5 transition-all duration-500 ${
+                      isShowingUpcoming
+                        ? 'bg-[#FAF9F5] border-zinc-200'
+                        : 'bg-[#FFFDF5] border-[#FFD21E]/70'
+                    }`}
+                  >
+                    {/* Ambient yellow + white equalizer & 3-dot lead-in (intro & long instrumental bridges only) */}
+                    <div
+                      aria-hidden={!showWaitingIndicator}
+                      className={`overflow-hidden transition-all duration-500 ease-out ${
+                        showWaitingIndicator
+                          ? 'max-h-10 opacity-100 mb-2'
+                          : 'max-h-0 opacity-0 mb-0 pointer-events-none'
+                      }`}
+                    >
+                      <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#FFF7D6] via-white to-[#FFF7D6] border border-amber-200/80">
+                        <div className="flex items-end gap-[3px] h-4">
+                          {[
+                            { h: 'h-2.5', dur: '0.92s', delay: '0s', tone: 'from-[#FFD21E] to-white' },
+                            { h: 'h-4', dur: '0.78s', delay: '0.16s', tone: 'from-amber-400 to-[#FFF7D6]' },
+                            { h: 'h-3.5', dur: '1.08s', delay: '0.32s', tone: 'from-[#FFD21E] to-white' },
+                            { h: 'h-4', dur: '0.84s', delay: '0.12s', tone: 'from-amber-400 to-[#FFF7D6]' },
+                            { h: 'h-2.5', dur: '1.02s', delay: '0.26s', tone: 'from-[#FFD21E] to-white' },
+                          ].map((bar, barIdx) => (
+                            <span
+                              key={barIdx}
+                              style={
+                                {
+                                  '--eq-dur': bar.dur,
+                                  '--eq-delay': bar.delay,
+                                } as React.CSSProperties
+                              }
+                              className={`w-[3px] ${bar.h} rounded-full bg-gradient-to-t ${bar.tone} theatre-eq-bar ${
+                                isPlayerPlaying && showWaitingIndicator ? 'is-playing' : ''
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {[0, 1, 2].map((dotIdx) => {
+                            const lit = dotIdx < visibleDots;
+                            return (
+                              <span
+                                key={dotIdx}
+                                className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ease-out ${
+                                  !lit
+                                    ? 'opacity-0 scale-0'
+                                    : isCountdownActive
+                                    ? 'opacity-100 scale-100 bg-[#FFD21E] ring-2 ring-amber-300/60'
+                                    : 'opacity-65 scale-90 bg-amber-300'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
-                    )}
-                    <div className="jp-font text-base sm:text-lg font-bold text-zinc-950 leading-relaxed">
-                      {renderInteractiveJapaneseLine(displayCue.ja)}
                     </div>
-                    {showRomaji && displayCue.romaji && (
-                      <div className="text-xs font-semibold text-amber-700">{displayCue.romaji}</div>
-                    )}
-                    {showEnglish && displayCue.en && (
-                      <div className="text-xs sm:text-sm text-zinc-600">{displayCue.en}</div>
-                    )}
+
+                    <div
+                      className={`space-y-1.5 transition-opacity duration-500 ${
+                        isShowingUpcoming ? 'opacity-75' : 'opacity-100'
+                      }`}
+                    >
+                      <div className="jp-font text-base sm:text-lg font-bold text-zinc-950 leading-relaxed">
+                        {renderInteractiveJapaneseLine(displayCue.ja)}
+                      </div>
+                      {showRomaji && displayCue.romaji && (
+                        <div className="text-xs font-semibold text-amber-700">{displayCue.romaji}</div>
+                      )}
+                      {showEnglish && displayCue.en && (
+                        <div className="text-xs sm:text-sm text-zinc-600">{displayCue.en}</div>
+                      )}
+                    </div>
                     <div className="flex items-center justify-between gap-2 pt-1">
                       <div className="flex flex-wrap gap-1">
                         {displayCue.keywords.map((kw) => (
@@ -794,7 +845,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                               {renderInteractiveJapaneseLine(cue.ja)}
                             </div>
                             <span className="px-2 py-0.5 rounded-md bg-white border border-zinc-200 font-mono text-[10px] font-bold text-zinc-600 tabular-nums shrink-0">
-                              {formatTime(cue.startSec)}
+                              {formatTime(Math.max(0, cue.startSec - syncOffsetSec))}
                             </span>
                           </div>
                           {showRomaji && cue.romaji && (
@@ -876,41 +927,45 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                 </div>
               </div>
 
-              {translatorVariants.length > 1 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wide mr-0.5">
-                    Translator
-                  </span>
-                  {translatorVariants.map((variant) => {
-                    const isSelected = activeVariant?.id === variant.id;
-                    const isBunny = variant.id !== 'default';
-                    const startHint = variant.cues?.[0] ? formatTime(variant.cues[0].startSec) : '';
-                    return (
-                      <button
-                        key={variant.id}
-                        type="button"
-                        onClick={() => handleSelectVariant(variant.id)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 transition-colors ${
-                          isSelected
-                            ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
-                            : 'bg-white border-zinc-200 text-zinc-600 hover:border-zinc-900'
-                        }`}
-                        title={
-                          variant.durationSec
-                            ? `Track length ${formatTime(variant.durationSec)}${startHint ? ` · first lyric ${startHint}` : ''}`
-                            : undefined
-                        }
-                      >
-                        {isBunny && <Rabbit className="w-3.5 h-3.5" />}
-                        <span>{isBunny ? `${variant.label} Translator` : 'Default'}</span>
-                        {startHint && (
-                          <span className="font-mono text-[10px] opacity-70 tabular-nums">
-                            {startHint}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  disabled={switchingMode !== null}
+                  onClick={() => void handleSwitchSourceMode('video')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 transition-colors disabled:opacity-60 ${
+                    !isMusicSource
+                      ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
+                      : 'bg-white border-zinc-200 text-zinc-600 hover:border-zinc-900'
+                  }`}
+                >
+                  {switchingMode === 'video' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Clapperboard className="w-3.5 h-3.5" />
+                  )}
+                  <span>Video</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={switchingMode !== null}
+                  onClick={() => void handleSwitchSourceMode('music')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 transition-colors disabled:opacity-60 ${
+                    isMusicSource
+                      ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
+                      : 'bg-white border-zinc-200 text-zinc-600 hover:border-zinc-900'
+                  }`}
+                >
+                  {switchingMode === 'music' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Music className="w-3.5 h-3.5" />
+                  )}
+                  <span>Music</span>
+                </button>
+              </div>
+              {errorMsg && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-[11px] font-medium text-rose-700">
+                  {errorMsg}
                 </div>
               )}
             </div>

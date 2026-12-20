@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileJson, Play, RotateCcw, XCircle } from 'lucide-react';
+import { CheckCircle2, FileJson, Headphones, Play, RotateCcw, XCircle } from 'lucide-react';
 import type { JlptLevel, JlptQuestion, OpenExamSummary } from '../types/lms';
 import { openSourceApi } from '../services/openSourceApi';
+import { JlptListeningLab } from './JlptListeningLab';
 
 interface JlptExamSimulatorProps {
   onRecordQuizResult: (correct: number, total: number) => void;
@@ -16,7 +17,7 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
 }) => {
   const isMobile = layoutMode === 'mobile';
   const [level, setLevel] = useState<JlptLevel | 'ALL'>('N5');
-  const [source, setSource] = useState<'all' | 'exams' | 'daily' | 'generated'>('exams');
+  const [source, setSource] = useState<'all' | 'exams' | 'daily' | 'generated' | 'listening'>('exams');
   const [questionCount, setQuestionCount] = useState<15 | 30 | 50>(15);
   const [examsList, setExamsList] = useState<OpenExamSummary[]>([]);
   const [selectedExamId, setSelectedExamId] = useState<string>('');
@@ -44,7 +45,7 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
     try {
       const res = await openSourceApi.getJlptQuestions(
         level,
-        examIdOverride ? 'exams' : source,
+        examIdOverride ? 'exams' : source === 'listening' ? 'exams' : source,
         limit,
         examIdOverride
       );
@@ -307,7 +308,8 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
 
         <div className="flex items-center gap-1 p-1 bg-zinc-100 rounded-xl overflow-x-auto no-scrollbar max-w-full">
           {[
-            { id: 'exams', label: isMobile ? 'Past Exams' : 'Past Open Exams (1,007)' },
+            { id: 'exams', label: isMobile ? 'Past Exams' : 'Past Open Exams' },
+            { id: 'listening', label: isMobile ? 'Listening' : 'Listening (聴解)' },
             { id: 'generated', label: isMobile ? 'Mock Gen' : 'OpenJLPT Mock Generator' },
             { id: 'daily', label: isMobile ? 'Daily Bank' : 'Daily Bank (250)' },
             { id: 'all', label: isMobile ? 'Mix' : 'Combined Mix' },
@@ -315,68 +317,79 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
             <button
               key={opt.id}
               type="button"
-              onClick={() => setSource(opt.id as 'all' | 'exams' | 'daily' | 'generated')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              onClick={() =>
+                setSource(opt.id as 'all' | 'exams' | 'daily' | 'generated' | 'listening')
+              }
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
                 source === opt.id ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
-              {opt.label}
+              {opt.id === 'listening' && <Headphones className="w-3.5 h-3.5 text-amber-600" />}
+              <span>{opt.label}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* Primary Practice Card */}
-      <div className={`bg-zinc-900 text-white rounded-3xl ${isMobile ? 'p-5 space-y-4' : 'p-6 flex flex-row items-center justify-between gap-5'}`}>
-        <div className="space-y-1.5">
-          <div className="text-xs font-semibold text-[#FFD21E]">
-            {source === 'exams'
-              ? 'yentownj Past Exam Archive'
-              : source === 'generated'
-              ? 'Unlimited OpenJLPT Mock Generator'
-              : source === 'daily'
-              ? 'Daily Practice Question Bank'
-              : 'Combined JLPT Drill (Past + OpenJLPT Mock)'}
+      {/* Primary Practice Card or Interactive Listening Lab */}
+      {source === 'listening' ? (
+        <JlptListeningLab
+          level={level}
+          onRecordQuizResult={onRecordQuizResult}
+          isMobile={isMobile}
+        />
+      ) : (
+        <div className={`bg-zinc-900 text-white rounded-3xl ${isMobile ? 'p-5 space-y-4' : 'p-6 flex flex-row items-center justify-between gap-5'}`}>
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-[#FFD21E]">
+              {source === 'exams'
+                ? 'yentownj Past Exam Archive'
+                : source === 'generated'
+                ? 'Unlimited OpenJLPT Mock Generator'
+                : source === 'daily'
+                ? 'Daily Practice Question Bank'
+                : 'Combined JLPT Drill (Past + OpenJLPT Mock)'}
+            </div>
+            <h2 className={`${isMobile ? 'text-lg' : 'text-2xl'} font-bold`}>
+              {level === 'ALL' ? 'Mixed N5–N1 Mock Session' : `JLPT ${level} Practice Session`}
+            </h2>
+            <p className="text-xs text-zinc-300">
+              {source === 'generated'
+                ? 'Fresh randomized Kanji Reading, Vocab Cloze & Grammar questions generated live from OpenJLPT'
+                : `${questionCount} randomized questions from open-source JLPT datasets`}
+            </p>
+            <div className="flex items-center gap-1.5 pt-1">
+              {([15, 30, 50] as const).map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  onClick={() => setQuestionCount(cnt)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                    questionCount === cnt
+                      ? 'bg-[#FFD21E] text-zinc-950'
+                      : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                  }`}
+                >
+                  {cnt} Qs
+                </button>
+              ))}
+            </div>
           </div>
-          <h2 className={`${isMobile ? 'text-lg' : 'text-2xl'} font-bold`}>
-            {level === 'ALL' ? 'Mixed N5–N1 Mock Session' : `JLPT ${level} Practice Session`}
-          </h2>
-          <p className="text-xs text-zinc-300">
-            {source === 'generated'
-              ? 'Fresh randomized Kanji Reading, Vocab Cloze & Grammar questions generated live from OpenJLPT'
-              : `${questionCount} randomized questions from open-source JLPT datasets`}
-          </p>
-          <div className="flex items-center gap-1.5 pt-1">
-            {([15, 30, 50] as const).map((cnt) => (
-              <button
-                key={cnt}
-                type="button"
-                onClick={() => setQuestionCount(cnt)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
-                  questionCount === cnt
-                    ? 'bg-[#FFD21E] text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
-                }`}
-              >
-                {cnt} Qs
-              </button>
-            ))}
-          </div>
-        </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => {
-            setSelectedExamId('');
-            void startSession(questionCount);
-          }}
-          className={`${isMobile ? 'w-full justify-center' : ''} px-6 py-3 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-900 font-bold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors`}
-        >
-          <Play className="w-4 h-4 fill-zinc-900" />
-          <span>{loading ? 'Loading...' : `Start ${questionCount}Q Mock`}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setSelectedExamId('');
+              void startSession(questionCount);
+            }}
+            className={`${isMobile ? 'w-full justify-center' : ''} px-6 py-3 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-900 font-bold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors`}
+          >
+            <Play className="w-4 h-4 fill-zinc-900" />
+            <span>{loading ? 'Loading...' : `Start ${questionCount}Q Mock`}</span>
+          </button>
+        </div>
+      )}
 
       {/* Archived Open Exams List */}
       {examsList.length > 0 && (

@@ -761,7 +761,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const renderContent = () => (
     <>
       {selectedCourse && (
-        <div className="p-4">
+        <div className="bg-white flex-1">
           <CoursePlayer
             course={selectedCourse}
             completedLessons={completedLessons}
@@ -909,8 +909,10 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
   return (
     <div
-      className={`bg-[#FAF9F5] flex flex-col ${
-        isEmbeddedPreview ? 'h-full overflow-y-auto no-scrollbar pb-24' : 'min-h-screen pb-24'
+      className={`${showCourseOverlay ? 'bg-white' : 'bg-[#FAF9F5]'} flex flex-col ${
+        isEmbeddedPreview
+          ? `h-full overflow-y-auto no-scrollbar ${showCourseOverlay ? 'pb-[76px]' : 'pb-24'}`
+          : `min-h-screen ${showCourseOverlay ? 'pb-[76px]' : 'pb-24'}`
       }`}
     >
       {renderContent()}

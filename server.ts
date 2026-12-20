@@ -3,9 +3,10 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { kanaToRomaji } from './src/utils/japanese.ts';
+import { kanaToRomaji, normalizeJapaneseForTts } from './src/utils/japanese.ts';
 
 dotenv.config();
 
@@ -19,6 +20,15 @@ function getGeminiClient() {
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 }
+
+// Dedicated v1beta client for Gemini 3.8 TTS (single-speaker & multi-speaker Charon/Kore)
+const audioAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    })
+  : null;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1028,13 +1038,22 @@ async function startServer() {
           if (requestedLevel !== 'ALL' && exam.level !== requestedLevel) continue;
           const sections = exam.sections || [];
           (exam.questions || []).forEach((q: any, idx: number) => {
-            if (!q.prompt || !Array.isArray(q.options) || !q.options.length) return;
+            const sectionTitle = String(sections[q.s]?.title || `Archive ${exam.period || ''}`);
+            if (/聴解/.test(sectionTitle)) return;
+            if (
+              !q.prompt ||
+              !Array.isArray(q.options) ||
+              q.options.length < 2 ||
+              !q.options.every((opt: any) => typeof opt === 'string' && opt.trim().length > 0)
+            ) {
+              return;
+            }
             results.push({
               id: `exam-${examKey}-${q.n ?? idx}`,
               level: exam.level,
               source: 'open-exams',
               examId: examKey,
-              sectionTitle: sections[q.s]?.title || `Archive ${exam.period || ''}`,
+              sectionTitle,
               question: q.prompt,
               underline: q.ul || undefined,
               options: q.options,
@@ -1068,13 +1087,28 @@ async function startServer() {
       const openExams = await fetchJsonCached<Record<string, any>>('yentownj:open-exams', [
         'https://raw.githubusercontent.com/yentownj/jlpt-study-guide/main/data/open-exams.json',
       ]);
-      const exams = Object.values(openExams).map((e: any) => ({
-        id: e.id,
-        level: e.level,
-        period: e.period,
-        sections: e.sections || [],
-        questionCount: Array.isArray(e.questions) ? e.questions.length : 0,
-      }));
+      const exams = Object.values(openExams).map((e: any) => {
+        const sections = e.sections || [];
+        const validCount = Array.isArray(e.questions)
+          ? e.questions.filter((q: any) => {
+              const secTitle = String(sections[q.s]?.title || '');
+              return (
+                !/聴解/.test(secTitle) &&
+                Boolean(q.prompt) &&
+                Array.isArray(q.options) &&
+                q.options.length >= 2 &&
+                q.options.every((opt: any) => typeof opt === 'string' && opt.trim().length > 0)
+              );
+            }).length
+          : 0;
+        return {
+          id: e.id,
+          level: e.level,
+          period: e.period,
+          sections: sections.filter((s: any) => !/聴解/.test(String(s?.title || ''))),
+          questionCount: validCount,
+        };
+      });
       res.json({ exams });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load open exams index' });
@@ -1622,20 +1656,12 @@ async function startServer() {
     }
   }
 
-  interface LrclibClusterVariant {
-    id: string;
-    label: string;
-    durationSec?: number;
-    cues: { startSec: number; endSec: number; text: string }[];
-  }
-
   async function fetchLrclibMusicLyrics(
     title: string,
     author: string,
     youtubeDurationSec: number | null
   ): Promise<{
     syncedCues: { startSec: number; endSec: number; text: string }[];
-    variants: LrclibClusterVariant[];
     plainLyrics?: string;
   } | null> {
     const { exactNorm, cleanedTrack, cleanedAuthor, bracketTrack } = cleanMusicSearchText(title, author);
@@ -1762,36 +1788,19 @@ async function startServer() {
     if (!best) return null;
 
     if (best.cues.length >= 6) {
-      // Cluster distinct timing variants (differing by >= 1.5s at first cue) for Default vs Bunny Translator
-      const clusters: typeof scored = [best];
-      for (const cand of scored) {
-        if (clusters.length >= 4) break;
-        if (cand.cues.length < 6 || !cand.hasJa || cand.firstStartSec === null) continue;
-        // Skip wildly mismatched short/TV-size edits only if we know YouTube's duration
-        if (cand.durDiff !== null && cand.durDiff > 25) continue;
-        const isDistinct = clusters.every(
-          (cl) => cl.firstStartSec !== null && Math.abs(cl.firstStartSec - cand.firstStartSec!) >= 1.5
-        );
-        if (isDistinct) {
-          clusters.push(cand);
-        }
-      }
-
-      const variants: LrclibClusterVariant[] = clusters.map((cl, idx) => ({
-        id: idx === 0 ? 'default' : idx === 1 ? 'bunny' : `bunny-${idx}`,
-        label: idx === 0 ? 'Default' : idx === 1 ? 'Bunny' : `Bunny ${idx}`,
-        durationSec: cl.durationSec || undefined,
-        cues: cl.cues,
-      }));
-
-      return { syncedCues: best.cues, variants };
+      return { syncedCues: best.cues };
     }
 
     if (best.plain && /[\u3040-\u30ff\u4e00-\u9faf]/.test(best.plain)) {
-      return { syncedCues: [], variants: [], plainLyrics: best.plain };
+      return { syncedCues: [], plainLyrics: best.plain };
     }
     return null;
   }
+
+  // Verified default sync offsets (seconds) for LRCLIB-sourced music videos whose official MV intro differs from community timestamps
+  const VERIFIED_THEATRE_SYNC_OFFSETS: Record<string, number> = {
+    'rKsQ-3N-Bks': -4, // 秦 基博 - 「ひまわりの約束」 Music Video (steady hatamotohiroVEVO entry)
+  };
 
   // 8c. Theatre Video Immersion Transcription & Translation (Music Lyrics API + YouTube Captions + Gemini)
   app.post('/api/ai/theatre-transcribe', async (req, res) => {
@@ -1806,7 +1815,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Please paste a valid YouTube video URL or 11-character ID.' });
       }
 
-      const transcriptCacheKey = `theatre:transcript:v8:${videoId}:${category}`;
+      const transcriptCacheKey = `theatre:transcript:v11:${videoId}:${category}`;
       if (!customSubtitles) {
         const cachedTranscript = apiCache.get(transcriptCacheKey);
         if (cachedTranscript && cachedTranscript.expiresAt > Date.now()) {
@@ -1832,7 +1841,6 @@ async function startServer() {
       const isMusic = detectIsMusicCategory(title, author, category);
 
       let rawCues: { startSec: number; endSec: number; text: string }[] = [];
-      let lrclibVariants: LrclibClusterVariant[] = [];
       let captionLanguage = 'ja';
       let isJapaneseSource = true;
       let captionSource: 'lrclib-lyrics' | 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video' = 'youtube-ja';
@@ -1849,7 +1857,6 @@ async function startServer() {
           const lrcMatch = await fetchLrclibMusicLyrics(title, author, youtubeDurationSec).catch(() => null);
           if (lrcMatch?.syncedCues?.length) {
             rawCues = lrcMatch.syncedCues.slice(0, 320);
-            lrclibVariants = lrcMatch.variants;
             captionLanguage = 'ja';
             isJapaneseSource = true;
             captionSource = 'lrclib-lyrics';
@@ -2072,50 +2079,8 @@ async function startServer() {
         };
       });
 
-      const translatedByNorm = new Map<string, { romaji: string; en: string; keywords: string[] }>();
-      for (const cue of cues) {
-        const key = cue.ja.replace(/\s+/g, '').toLowerCase();
-        if (!translatedByNorm.has(key)) {
-          translatedByNorm.set(key, {
-            romaji: cue.romaji,
-            en: cue.en,
-            keywords: cue.keywords,
-          });
-        }
-      }
-
-      const translatorVariants =
-        lrclibVariants.length > 1
-          ? lrclibVariants.map((variant, vIdx) => {
-              if (vIdx === 0) {
-                return {
-                  id: variant.id,
-                  label: variant.label,
-                  durationSec: variant.durationSec,
-                  cues,
-                };
-              }
-              const mappedCues = variant.cues.slice(0, 320).map((vc, idx) => {
-                const key = vc.text.replace(/\s+/g, '').toLowerCase();
-                const hit = translatedByNorm.get(key) || cues[idx];
-                return {
-                  id: `${variant.id}-cue-${idx}`,
-                  startSec: vc.startSec,
-                  endSec: vc.endSec,
-                  ja: vc.text,
-                  romaji: hit?.romaji || kanaToRomaji(vc.text),
-                  en: hit?.en || '',
-                  keywords: hit?.keywords || [],
-                };
-              });
-              return {
-                id: variant.id,
-                label: variant.label,
-                durationSec: variant.durationSec,
-                cues: mappedCues,
-              };
-            })
-          : undefined;
+      const defaultSyncOffsetSec =
+        captionSource === 'lrclib-lyrics' ? (VERIFIED_THEATRE_SYNC_OFFSETS[videoId] ?? 0) : 0;
 
       const payload = {
         videoId,
@@ -2124,8 +2089,8 @@ async function startServer() {
         captionLanguage,
         captionSource,
         durationSec: youtubeDurationSec,
+        defaultSyncOffsetSec,
         cues,
-        ...(translatorVariants ? { translatorVariants } : {}),
       };
       if (!customSubtitles) {
         apiCache.set(transcriptCacheKey, { data: payload, expiresAt: Date.now() + CACHE_TTL_MS });
@@ -2139,6 +2104,201 @@ async function startServer() {
         ? 'Gemini free tier quota temporarily reached. Don’t worry, it is 100% free and resets automatically (usually within a minute or daily). Try again shortly!'
         : msg;
       res.status(status).json({ error: userMsg });
+    }
+  });
+
+  // =========================================================================
+  // JLPT Listening TTS — Gemini 3.8 TTS (Charon Male / Kore Female) + WAV Cache
+  // =========================================================================
+  const TTS_CACHE_DIR = path.resolve(__dirname, 'uploads', 'tts-cache');
+  if (!fs.existsSync(TTS_CACHE_DIR)) {
+    fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+  }
+  const ttsInFlight = new Map<string, Promise<Buffer>>();
+
+  type TtsSpeaker = 'M' | 'F' | 'W' | 'N';
+  interface TtsLineInput {
+    speaker: TtsSpeaker;
+    text: string;
+  }
+
+  function normalizeTtsSpeaker(raw: unknown): TtsSpeaker {
+    const s = String(raw || 'F').toUpperCase();
+    if (s === 'M') return 'M';
+    if (s === 'N') return 'N';
+    if (s === 'W') return 'W';
+    return 'F';
+  }
+
+  async function synthesizeOrGetCachedWav(cacheKey: string, producer: () => Promise<Buffer>): Promise<Buffer> {
+    const filePath = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+    if (fs.existsSync(filePath)) {
+      return fs.promises.readFile(filePath);
+    }
+    const existing = ttsInFlight.get(cacheKey);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        const wav = await producer();
+        await fs.promises.writeFile(filePath, wav);
+        return wav;
+      } finally {
+        ttsInFlight.delete(cacheKey);
+      }
+    })();
+
+    ttsInFlight.set(cacheKey, promise);
+    return promise;
+  }
+
+  async function synthesizeSingleLineWav(speaker: TtsSpeaker, rawText: string): Promise<Buffer> {
+    if (!audioAi) {
+      throw new Error('GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.');
+    }
+    const text = normalizeJapaneseForTts(rawText).slice(0, 600);
+    if (!text) throw new Error('Text is required.');
+    const voice = speaker === 'M' ? 'Charon' : 'Kore';
+    const style =
+      speaker === 'M'
+        ? 'Natural, clear adult male Japanese speaker for a JLPT listening test'
+        : speaker === 'N'
+        ? 'Clear, calm Japanese JLPT exam narrator reading a question'
+        : 'Natural, clear adult female Japanese speaker for a JLPT listening test';
+
+    const cacheKey = crypto
+      .createHash('sha256')
+      .update(JSON.stringify({ v: 1, kind: 'line', speaker: speaker === 'M' ? 'M' : speaker === 'N' ? 'N' : 'F', voice, text }))
+      .digest('hex');
+
+    return synthesizeOrGetCachedWav(cacheKey, async () => {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text,
+            annotations: [{ type: 'speech_metadata', style }],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [{ language: 'ja-JP', voice }],
+        },
+        store: false,
+      });
+      const b64 = interaction.output_audio?.data;
+      if (!b64) {
+        throw new Error('TTS returned no audio data.');
+      }
+      return Buffer.from(b64, 'base64');
+    });
+  }
+
+  app.post('/api/tts/line', async (req, res) => {
+    try {
+      const speaker = normalizeTtsSpeaker(req.body?.speaker);
+      const text = String(req.body?.text || '').trim();
+      if (!text) {
+        res.status(400).json({ error: 'Missing text.' });
+        return;
+      }
+      const wav = await synthesizeSingleLineWav(speaker, text);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(wav);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'TTS generation failed';
+      const isQuota = /429|resource_exhausted|quota|rate limit/i.test(msg);
+      res.status(isQuota ? 429 : 502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/tts/dialogue', async (req, res) => {
+    try {
+      if (!audioAi) {
+        res.status(503).json({ error: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.' });
+        return;
+      }
+      const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+      const lines: TtsLineInput[] = rawLines
+        .slice(0, 12)
+        .map((row: { speaker?: unknown; text?: unknown }) => ({
+          speaker: normalizeTtsSpeaker(row?.speaker),
+          text: normalizeJapaneseForTts(String(row?.text || '')).slice(0, 400),
+        }))
+        .filter((l: TtsLineInput) => Boolean(l.text));
+
+      if (lines.length === 0) {
+        res.status(400).json({ error: 'Missing dialogue lines.' });
+        return;
+      }
+
+      // Single-speaker shortcut: faster, cheaper, guaranteed exact voice
+      const hasMale = lines.some((l) => l.speaker === 'M');
+      const hasFemale = lines.some((l) => l.speaker !== 'M');
+      if (!hasMale || !hasFemale) {
+        const speaker: TtsSpeaker = hasMale ? 'M' : lines[0].speaker === 'N' ? 'N' : 'F';
+        const combined = lines.map((l) => l.text).join('。 ');
+        const wav = await synthesizeSingleLineWav(speaker, combined);
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.send(wav);
+        return;
+      }
+
+      const normalized = lines.map((l) => ({
+        role: l.speaker === 'M' ? ('Male' as const) : ('Female' as const),
+        text: l.text,
+      }));
+
+      const cacheKey = crypto
+        .createHash('sha256')
+        .update(JSON.stringify({ v: 1, kind: 'dialogue', voices: { Male: 'Charon', Female: 'Kore' }, normalized }))
+        .digest('hex');
+
+      const wav = await synthesizeOrGetCachedWav(cacheKey, async () => {
+        const interaction = await audioAi.interactions.create({
+          model: 'gemini-3.8-flash-tts',
+          input: normalized.map((turn) => ({
+            type: 'text' as const,
+            text: `${turn.role}: ${turn.text}`,
+            annotations: [
+              {
+                type: 'speech_metadata' as const,
+                speaker: turn.role,
+                style:
+                  turn.role === 'Male'
+                    ? 'Natural, calm adult male Japanese speaker for a JLPT listening test'
+                    : 'Natural, clear adult female Japanese speaker for a JLPT listening test',
+              },
+            ],
+          })),
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: {
+              speakers: [
+                { speaker: 'Female', voice: 'Kore' },
+                { speaker: 'Male', voice: 'Charon' },
+              ],
+            },
+          },
+          store: false,
+        });
+        const b64 = interaction.output_audio?.data;
+        if (!b64) {
+          throw new Error('Multi-speaker TTS returned no audio data.');
+        }
+        return Buffer.from(b64, 'base64');
+      });
+
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(wav);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Dialogue TTS generation failed';
+      const isQuota = /429|resource_exhausted|quota|rate limit/i.test(msg);
+      res.status(isQuota ? 429 : 502).json({ error: msg });
     }
   });
 

@@ -356,3 +356,35 @@
 .cero-beam {
   animation: ceroBoltFire 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* =========================================================================
+   Theatre Ambient Equalizer Bars (Intro / Instrumental Gaps)
+   ========================================================================= */
+@keyframes theatreEqWave {
+  0%, 100% {
+    transform: scaleY(0.32);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.theatre-eq-bar {
+  transform-origin: bottom center;
+  transform: scaleY(0.28);
+  transition: transform 280ms ease-out, opacity 280ms ease-out;
+}
+
+.theatre-eq-bar.is-playing {
+  animation: theatreEqWave var(--eq-dur, 1.05s) ease-in-out var(--eq-delay, 0s) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theatre-eq-bar.is-playing {
+    animation: none;
+    transform: scaleY(0.65);
+  }
+}
+

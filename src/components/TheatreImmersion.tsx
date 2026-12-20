@@ -6,6 +6,7 @@ import {
   Loader2,
   PenTool,
   Play,
+  Rabbit,
   Sparkles,
   Volume2,
   X,
@@ -39,9 +40,50 @@ interface TheatreSessionMemory {
   transcript: TheatreTranscriptResponse | null;
   currentTime: number;
   syncOffsetSec: number;
+  activeVariantId: string;
   showRomaji: boolean;
   showEnglish: boolean;
   autoScroll: boolean;
+}
+
+interface TheatreVideoPrefs {
+  syncOffsetSec?: number;
+  variantId?: string;
+}
+
+const THEATRE_PREFS_KEY = 'kiiro_theatre_prefs_v1';
+
+function readAllVideoPrefs(): Record<string, TheatreVideoPrefs> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(THEATRE_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getVideoPrefs(videoId: string): TheatreVideoPrefs {
+  return readAllVideoPrefs()[videoId] || {};
+}
+
+function saveVideoPrefs(videoId: string, patch: TheatreVideoPrefs): void {
+  if (typeof window === 'undefined' || !videoId) return;
+  try {
+    const all = readAllVideoPrefs();
+    all[videoId] = { ...all[videoId], ...patch };
+    window.localStorage.setItem(THEATRE_PREFS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
+
+function formatOffsetSec(sec: number): string {
+  const clean = Math.round(sec * 2) / 2;
+  const label = Number.isInteger(clean) ? `${clean}` : `${clean.toFixed(1)}`;
+  return clean >= 0 ? `+${label}s` : `${label}s`;
 }
 
 // Preserves the active Theatre session across navigation, close-to-hub, or preview switches
@@ -54,6 +96,7 @@ let theatreMemory: TheatreSessionMemory = {
   transcript: null,
   currentTime: 0,
   syncOffsetSec: 0,
+  activeVariantId: 'default',
   showRomaji: true,
   showEnglish: true,
   autoScroll: true,
@@ -74,6 +117,7 @@ declare global {
         }
       ) => {
         getCurrentTime: () => number;
+        getDuration?: () => number;
         seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
         playVideo: () => void;
         pauseVideo: () => void;
@@ -143,6 +187,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
 
   const [currentTime, setCurrentTime] = useState(() => theatreMemory.currentTime);
   const [syncOffsetSec, setSyncOffsetSec] = useState(() => theatreMemory.syncOffsetSec);
+  const [activeVariantId, setActiveVariantId] = useState(() => theatreMemory.activeVariantId);
   const [showRomaji, setShowRomaji] = useState(() => theatreMemory.showRomaji);
   const [showEnglish, setShowEnglish] = useState(() => theatreMemory.showEnglish);
   const [autoScroll, setAutoScroll] = useState(() => theatreMemory.autoScroll);
@@ -170,6 +215,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
       transcript,
       currentTime,
       syncOffsetSec,
+      activeVariantId,
       showRomaji,
       showEnglish,
       autoScroll,
@@ -182,6 +228,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     transcript,
     currentTime,
     syncOffsetSec,
+    activeVariantId,
     showRomaji,
     showEnglish,
     autoScroll,
@@ -244,6 +291,40 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
         events: {
           onReady: () => {
             if (cancelled) return;
+            // YouTube blocks server-side duration scraping, so use the browser player's exact real duration
+            // to auto-pick the best-matching LRCLIB timing variant when the user has no saved preference yet.
+            try {
+              const realDur = playerRef.current?.getDuration?.();
+              const variants = transcript?.translatorVariants;
+              if (
+                typeof realDur === 'number' &&
+                realDur > 20 &&
+                variants &&
+                variants.length > 1
+              ) {
+                const saved = getVideoPrefs(transcript.videoId);
+                if (!saved.variantId && typeof saved.syncOffsetSec !== 'number') {
+                  let bestVar = variants[0];
+                  let bestDiff =
+                    bestVar.durationSec && bestVar.durationSec > 0
+                      ? Math.abs(bestVar.durationSec - realDur)
+                      : Number.POSITIVE_INFINITY;
+                  for (const v of variants) {
+                    if (!v.durationSec || v.durationSec <= 0) continue;
+                    const diff = Math.abs(v.durationSec - realDur);
+                    if (diff < bestDiff) {
+                      bestDiff = diff;
+                      bestVar = v;
+                    }
+                  }
+                  if (bestVar.id !== activeVariantId && bestDiff <= 4) {
+                    setActiveVariantId(bestVar.id);
+                  }
+                }
+              }
+            } catch {
+              // ignore if player duration not yet ready
+            }
             if (resumeTimeRef.current > 1) {
               try {
                 playerRef.current?.seekTo(resumeTimeRef.current, true);
@@ -277,14 +358,28 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     };
   }, [transcript?.videoId, playerMountId]);
 
+  const translatorVariants = useMemo(
+    () => transcript?.translatorVariants || [],
+    [transcript]
+  );
+
+  const activeVariant = useMemo(() => {
+    if (!translatorVariants.length) return null;
+    return translatorVariants.find((v) => v.id === activeVariantId) || translatorVariants[0];
+  }, [translatorVariants, activeVariantId]);
+
+  const activeCues = useMemo(
+    () => activeVariant?.cues || transcript?.cues || [],
+    [activeVariant, transcript]
+  );
+
   const effectiveTime = Math.max(0, currentTime + syncOffsetSec);
 
   const activeCueIndex = useMemo(() => {
-    const cues = transcript?.cues;
-    if (!cues?.length) return -1;
+    if (!activeCues.length) return -1;
     let latest = -1;
-    for (let i = 0; i < cues.length; i++) {
-      if (cues[i].startSec <= effectiveTime + 0.05) {
+    for (let i = 0; i < activeCues.length; i++) {
+      if (activeCues[i].startSec <= effectiveTime + 0.05) {
         latest = i;
       } else {
         break;
@@ -292,18 +387,17 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     }
     if (latest === -1) return -1;
     // Clear out stale lines during long instrumental/silent gaps (> 3.5s after cue end)
-    if (effectiveTime > cues[latest].endSec + 3.5) {
+    if (effectiveTime > activeCues[latest].endSec + 3.5) {
       return -1;
     }
     return latest;
-  }, [transcript, effectiveTime]);
+  }, [activeCues, effectiveTime]);
 
   const upcomingCueIndex = useMemo(() => {
-    const cues = transcript?.cues;
-    if (!cues?.length) return -1;
-    const idx = cues.findIndex((c) => c.startSec > effectiveTime + 0.05);
-    return idx >= 0 ? idx : cues.length - 1;
-  }, [transcript, effectiveTime]);
+    if (!activeCues.length) return -1;
+    const idx = activeCues.findIndex((c) => c.startSec > effectiveTime + 0.05);
+    return idx >= 0 ? idx : activeCues.length - 1;
+  }, [activeCues, effectiveTime]);
 
   useEffect(() => {
     if (!isActive || !showFullTranscript || !autoScroll) return;
@@ -315,6 +409,22 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     const targetTop = container.scrollTop + (eRect.top - cRect.top) - 4;
     container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
   }, [activeCueIndex, autoScroll, isActive, showFullTranscript]);
+
+  const updateSyncOffset = (nextOffset: number) => {
+    const rounded = Math.round(nextOffset * 2) / 2;
+    setSyncOffsetSec(rounded);
+    if (transcript?.videoId) {
+      saveVideoPrefs(transcript.videoId, { syncOffsetSec: rounded });
+    }
+  };
+
+  const handleSelectVariant = (variantId: string) => {
+    setActiveVariantId(variantId);
+    setSyncOffsetSec(0);
+    if (transcript?.videoId) {
+      saveVideoPrefs(transcript.videoId, { variantId, syncOffsetSec: 0 });
+    }
+  };
 
   const handleLoadVideo = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -332,10 +442,16 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
         showCustomSubs ? customSubtitles : undefined,
         category
       );
+      const saved = getVideoPrefs(data.videoId);
+      const validVariantId =
+        saved.variantId && data.translatorVariants?.some((v) => v.id === saved.variantId)
+          ? saved.variantId
+          : 'default';
       resumeTimeRef.current = 0;
       setTranscript(data);
+      setActiveVariantId(validVariantId);
       setCurrentTime(0);
-      setSyncOffsetSec(0);
+      setSyncOffsetSec(typeof saved.syncOffsetSec === 'number' ? saved.syncOffsetSec : 0);
       setShowFullTranscript(false);
       setShowChangeUrlBox(false);
       if (onLogStudyMinutes) onLogStudyMinutes(2);
@@ -463,12 +579,12 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     );
   }
 
-  const activeCue = activeCueIndex >= 0 && transcript ? transcript.cues[activeCueIndex] : null;
-  const upcomingCue =
-    !activeCue && upcomingCueIndex >= 0 && transcript ? transcript.cues[upcomingCueIndex] : null;
+  const activeCue = activeCueIndex >= 0 ? activeCues[activeCueIndex] || null : null;
+  const upcomingCue = !activeCue && upcomingCueIndex >= 0 ? activeCues[upcomingCueIndex] || null : null;
   const displayCue = activeCue || upcomingCue;
   const isShowingUpcoming = !activeCue && Boolean(upcomingCue);
   const isMastered = lookupKanji ? masteredKanji.includes(lookupKanji.kanji) : false;
+  const isUsingBunny = Boolean(activeVariant && activeVariant.id !== 'default');
 
   const renderUrlLoaderBox = (isSwitchBox: boolean) => (
     <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3">
@@ -592,7 +708,9 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                 <span className="font-bold text-zinc-800 truncate">{transcript.title}</span>
                 <span className="shrink-0 font-mono tabular-nums">
                   {formatTime(currentTime)} ·{' '}
-                  {transcript.captionSource === 'lrclib-lyrics'
+                  {isUsingBunny
+                    ? `${activeVariant?.label} Translator`
+                    : transcript.captionSource === 'lrclib-lyrics'
                     ? 'Lyrics API'
                     : transcript.captionSource === 'gemini-video'
                     ? 'Gemini 3.5'
@@ -650,7 +768,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-500 px-0.5">
                     <span className="font-bold text-zinc-800">
-                      All Lines ({transcript.cues.length})
+                      All Lines ({activeCues.length})
                     </span>
                     <span>Tap line to jump · Tap kanji to inspect</span>
                   </div>
@@ -658,7 +776,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                     ref={transcriptListRef}
                     className={`space-y-2 overflow-y-auto pr-1 pb-28 ${isMobile ? 'max-h-56' : 'max-h-72'}`}
                   >
-                    {transcript.cues.map((cue, idx) => {
+                    {activeCues.map((cue, idx) => {
                       const isActiveCue = idx === activeCueIndex;
                       return (
                         <div
@@ -703,7 +821,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                       : 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
                   }`}
                 >
-                  {showFullTranscript ? 'Hide' : `Show All (${transcript.cues.length})`}
+                  {showFullTranscript ? 'Hide' : `Show All (${activeCues.length})`}
                 </button>
                 <button
                   type="button"
@@ -735,26 +853,21 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                   </button>
                 )}
 
-                <div className="flex items-center gap-1 ml-auto bg-[#FAF9F5] border border-zinc-200 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-zinc-700">
+                <div className="flex items-center gap-0.5 ml-auto bg-[#FAF9F5] border border-zinc-200 rounded-lg px-1 py-0.5 text-[10px] font-bold text-zinc-700">
                   <button
                     type="button"
-                    onClick={() => setSyncOffsetSec((s) => s - 1)}
+                    onClick={() => updateSyncOffset(syncOffsetSec - 1)}
                     className="px-1.5 py-0.5 rounded hover:bg-zinc-200"
                     title="Shift subtitles 1s earlier"
                   >
                     -1s
                   </button>
+                  <span className="px-1.5 py-0.5 text-zinc-500 tabular-nums select-none">
+                    Sync {formatOffsetSec(syncOffsetSec)}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setSyncOffsetSec(0)}
-                    className="px-1 text-zinc-500 tabular-nums"
-                    title="Reset subtitle timing offset"
-                  >
-                    Sync {syncOffsetSec >= 0 ? `+${syncOffsetSec}s` : `${syncOffsetSec}s`}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSyncOffsetSec((s) => s + 1)}
+                    onClick={() => updateSyncOffset(syncOffsetSec + 1)}
                     className="px-1.5 py-0.5 rounded hover:bg-zinc-200"
                     title="Shift subtitles 1s later"
                   >
@@ -762,6 +875,44 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                   </button>
                 </div>
               </div>
+
+              {translatorVariants.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wide mr-0.5">
+                    Translator
+                  </span>
+                  {translatorVariants.map((variant) => {
+                    const isSelected = activeVariant?.id === variant.id;
+                    const isBunny = variant.id !== 'default';
+                    const startHint = variant.cues?.[0] ? formatTime(variant.cues[0].startSec) : '';
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        onClick={() => handleSelectVariant(variant.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 transition-colors ${
+                          isSelected
+                            ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
+                            : 'bg-white border-zinc-200 text-zinc-600 hover:border-zinc-900'
+                        }`}
+                        title={
+                          variant.durationSec
+                            ? `Track length ${formatTime(variant.durationSec)}${startHint ? ` · first lyric ${startHint}` : ''}`
+                            : undefined
+                        }
+                      >
+                        {isBunny && <Rabbit className="w-3.5 h-3.5" />}
+                        <span>{isBunny ? `${variant.label} Translator` : 'Default'}</span>
+                        {startHint && (
+                          <span className="font-mono text-[10px] opacity-70 tabular-nums">
+                            {startHint}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

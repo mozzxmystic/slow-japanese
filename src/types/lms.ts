@@ -205,13 +205,22 @@ export interface TheatreCue {
 
 export type TheatreCategory = 'auto' | 'music' | 'video';
 
+export interface TheatreTranslatorVariant {
+  id: string;
+  label: string;
+  durationSec?: number;
+  cues: TheatreCue[];
+}
+
 export interface TheatreTranscriptResponse {
   videoId: string;
   title: string;
   author: string;
   captionLanguage: string;
   captionSource: 'lrclib-lyrics' | 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video';
+  durationSec?: number | null;
   cues: TheatreCue[];
+  translatorVariants?: TheatreTranslatorVariant[];
 }
 
 

@@ -1478,7 +1478,7 @@ async function startServer() {
     if (/\b(?:episode|ep\.?\s*\d+|muse asia|podcast|radio|interview|vlog|full movie|trailer|dialogue)\b|第\d+話|アニメ|本編/i.test(combined)) {
       return false;
     }
-    return /\b(?:music\s*video|official\s*mv|lyric\s*video|full\s*ver|song|cover|vevo|the\s*first\s*take|mv|ost|audio)\b|-\s*topic\b|主題歌|歌ってみた|音楽|公式|秦\s*基博|yoasobi|米津玄師|lisa|ado|あいみょん/i.test(
+    return /\b(?:music\s*video|official\s*mv|lyric\s*video|full\s*ver|song|cover|the\s*first\s*take|mv|ost|audio)\b|vevo\b|-\s*topic\b|主題歌|歌ってみた|音楽|公式|秦\s*基博|yoasobi|米津玄師|lisa|ado|あいみょん/i.test(
       combined
     );
   }
@@ -1487,30 +1487,48 @@ async function startServer() {
     exactNorm: string;
     cleanedTrack: string;
     cleanedAuthor: string;
+    bracketTrack: string;
   } {
-    const exactNorm = title
-      .replace(/[「」『』【】\[\]()（）]/g, ' ')
+    // Strip full-width and ASCII parentheticals / promo brackets first so Japanese MV subtitles don't pollute queries
+    const strippedParens = title
+      .replace(/【[^】]*】|\[[^\]]*\]|（[^）]*）|\([^)]*\)/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
+    const exactNorm = strippedParens
+      .replace(/[「」『』]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Extract inner quoted song name if present (e.g. FLOW『Sign』MUSIC VIDEO -> Sign)
+    const bracketMatch = title.match(/[「『]([^」』]{1,40})[」』]/);
+    const bracketTrack = bracketMatch ? bracketMatch[1].trim() : '';
+
     const cleanedAuthor = author
       .replace(/vevo$/i, '')
+      .replace(/official\s*youtube\s*channel$/i, '')
+      .replace(/official\s*channel$/i, '')
       .replace(/\s*-\s*topic$/i, '')
       .replace(/\s*official.*$/i, '')
       .trim();
 
-    let cleanedTrack = title
-      .replace(/【[^】]*】|\[[^\]]*\]|\([^)]*(?:official|mv|music video|lyric|audio|live|full|ver|short|pv|sub)[^)]*\)/gi, ' ')
-      .replace(/\b(?:official\s*(?:music\s*)?video|music\s*video|lyric\s*video|full\s*ver\.?|mv|pv|audio|hd|4k|the\s*first\s*take)\b/gi, ' ')
-      .replace(/[「」『』【】\[\]()（）\-–—|/]+/g, ' ')
+    let cleanedTrack = (bracketTrack || strippedParens)
+      .replace(
+        /\b(?:official\s*(?:music\s*)?video|music\s*video|lyric\s*video|special\s*anime\s*movie|anime\s*movie|full\s*ver\.?|short\s*ver\.?|mv|pv|audio|hd|4k|the\s*first\s*take|live)\b/gi,
+        ' '
+      )
+      .replace(/(?:オープニングテーマ|エンディングテーマ|主題歌|公式)/g, ' ')
+      .replace(/[「」『』\-–—|/]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
     if (cleanedAuthor && cleanedTrack.toLowerCase().includes(cleanedAuthor.toLowerCase())) {
-      cleanedTrack = cleanedTrack.replace(new RegExp(cleanedAuthor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '').trim();
+      cleanedTrack = cleanedTrack
+        .replace(new RegExp(cleanedAuthor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '')
+        .trim();
     }
 
-    return { exactNorm, cleanedTrack, cleanedAuthor };
+    return { exactNorm, cleanedTrack, cleanedAuthor, bracketTrack };
   }
 
   function parseSyncedLrcToCues(lrc: string): { startSec: number; endSec: number; text: string }[] {
@@ -1557,30 +1575,106 @@ async function startServer() {
     return cues;
   }
 
+  async function fetchYoutubeDurationSec(videoId: string): Promise<number | null> {
+    const cacheKey = `yt:dur:${videoId}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return typeof cached.data === 'number' ? cached.data : null;
+    }
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      }).finally(() => clearTimeout(timeout));
+      if (!res.ok) return null;
+      const html = await res.text();
+      let sec: number | null = null;
+      const lenMatch = html.match(/"lengthSeconds":"(\d+)"/);
+      if (lenMatch) {
+        sec = Number(lenMatch[1]);
+      } else {
+        const approxMatch = html.match(/"approxDurationMs":"(\d+)"/);
+        if (approxMatch) {
+          sec = Math.round(Number(approxMatch[1]) / 1000);
+        } else {
+          const isoMatch = html.match(/itemprop="duration"\s+content="PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?"/);
+          if (isoMatch) {
+            sec =
+              Number(isoMatch[1] || 0) * 3600 +
+              Number(isoMatch[2] || 0) * 60 +
+              Number(isoMatch[3] || 0);
+          }
+        }
+      }
+      if (sec !== null && Number.isFinite(sec) && sec > 0) {
+        apiCache.set(cacheKey, { data: sec, expiresAt: Date.now() + CACHE_TTL_MS });
+        return sec;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  interface LrclibClusterVariant {
+    id: string;
+    label: string;
+    durationSec?: number;
+    cues: { startSec: number; endSec: number; text: string }[];
+  }
+
   async function fetchLrclibMusicLyrics(
     title: string,
-    author: string
-  ): Promise<{ syncedCues: { startSec: number; endSec: number; text: string }[]; plainLyrics?: string } | null> {
-    const { exactNorm, cleanedTrack, cleanedAuthor } = cleanMusicSearchText(title, author);
-    const wantsMv = /\b(?:music\s*video|mv)\b/i.test(title);
+    author: string,
+    youtubeDurationSec: number | null
+  ): Promise<{
+    syncedCues: { startSec: number; endSec: number; text: string }[];
+    variants: LrclibClusterVariant[];
+    plainLyrics?: string;
+  } | null> {
+    const { exactNorm, cleanedTrack, cleanedAuthor, bracketTrack } = cleanMusicSearchText(title, author);
+    const wantsMv = /\b(?:music\s*videos?|official\s*(?:mv|video)|mv|pv)\b|vevo$/i.test(`${title} ${author}`);
     const queries = Array.from(
       new Set(
         [
-          exactNorm,
+          cleanedAuthor && bracketTrack ? `${cleanedAuthor} ${bracketTrack}` : '',
           cleanedAuthor && cleanedTrack ? `${cleanedTrack} ${cleanedAuthor}` : '',
+          exactNorm,
+          bracketTrack,
           cleanedTrack,
         ].filter((q) => q.length >= 2)
       )
     );
 
     const candidates: any[] = [];
+    const seenIds = new Set<string>();
+    const titleLower = `${title} ${author}`.toLowerCase().replace(/\s+/g, '');
+
     for (const q of queries) {
       const list = await fetchJsonCached<any[]>(`lrclib:search:${q}`, [
         `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
       ]).catch(() => []);
       if (Array.isArray(list) && list.length) {
-        candidates.push(...list);
-        if (list.some((x) => x.syncedLyrics && (x.duration || 0) >= 45)) {
+        for (const item of list) {
+          const key = item?.id != null ? String(item.id) : `${item?.trackName}:${item?.artistName}:${item?.duration}`;
+          if (seenIds.has(key)) continue;
+          seenIds.add(key);
+          candidates.push(item);
+        }
+        // Only stop early if we already gathered plenty of synced candidates with at least 2 distinct timing starts
+        const syncedFirsts = new Set<number>();
+        for (const c of candidates) {
+          if (!c?.syncedLyrics || Number(c?.duration || 0) < 45) continue;
+          const m = String(c.syncedLyrics).match(/\[(\d{1,2}):(\d{2})/);
+          if (m) syncedFirsts.add(Math.round((Number(m[1]) * 60 + Number(m[2])) / 2));
+        }
+        if (candidates.filter((c) => c?.syncedLyrics).length >= 15 && syncedFirsts.size >= 2) {
           break;
         }
       }
@@ -1588,10 +1682,18 @@ async function startServer() {
 
     if (!candidates.length) return null;
 
-    const scored = candidates
+    const trackFilterNorm = (bracketTrack || cleanedTrack || '').toLowerCase().replace(/\s+/g, '');
+    const prepared = candidates
       .filter((item) => {
-        const name = `${item.trackName || ''} ${item.artistName || ''}`.toLowerCase();
-        if (/backing track|karaoke|instrumental|off vocal|\binst\.?\b/i.test(name) && !/karaoke|instrumental|backing/i.test(title)) {
+        const trackRaw = String(item.trackName || '');
+        const trackNorm = trackRaw.toLowerCase().replace(/\s+/g, '');
+        const name = `${trackRaw} ${item.artistName || ''} ${item.albumName || ''}`.toLowerCase();
+        const isInstrumentalFlag = /karaoke|instrumental|off vocal|\binst\.?\b/i.test(name);
+        if (isInstrumentalFlag && !/karaoke|instrumental|backing/i.test(title)) {
+          return false;
+        }
+        // Prevent unrelated B-side songs from the same single album from sneaking into Translator variants
+        if (trackFilterNorm.length >= 2 && !trackNorm.includes(trackFilterNorm) && !trackFilterNorm.includes(trackNorm)) {
           return false;
         }
         return Boolean(item.syncedLyrics || item.plainLyrics) && Number(item.duration || 0) >= 30;
@@ -1602,24 +1704,91 @@ async function startServer() {
         const body = synced || plain;
         const hasJa = /[\u3040-\u30ff\u4e00-\u9faf]/.test(body);
         const cues = synced ? parseSyncedLrcToCues(synced) : [];
-        const nameLower = `${item.trackName || ''} ${item.artistName || ''}`.toLowerCase();
-        const mvMatch = wantsMv && /(music\s*video|\bmv\b)/i.test(nameLower) ? 1 : 0;
+        const durationSec = Number(item.duration || 0);
+        const firstStartSec = cues[0]?.startSec ?? null;
+        const metaLower = `${item.trackName || ''} ${item.artistName || ''} ${item.albumName || ''}`.toLowerCase();
+        const isBackingTrack = /backing\s*track/i.test(metaLower) && !/backing\s*track/i.test(title);
+        const artistNorm = String(item.artistName || '').toLowerCase().replace(/\s+/g, '');
+        const artistMatch = artistNorm.length >= 2 && titleLower.includes(artistNorm) ? 1 : 0;
+        const mvMatch = wantsMv && /\b(?:music\s*videos?|videos?|mv|pv)\b/i.test(metaLower) ? 1 : 0;
+        const durDiff =
+          youtubeDurationSec && durationSec > 0 ? Math.abs(durationSec - youtubeDurationSec) : null;
+        return { item, cues, plain, hasJa, durationSec, firstStartSec, isBackingTrack, artistMatch, mvMatch, durDiff };
+      });
+
+    if (!prepared.length) return null;
+
+    // Score each candidate with strong YouTube duration matching, artist match, albumName MV clues, and timing consensus tie-breaking
+    const scored = prepared
+      .map((entry) => {
+        let durScore = 0;
+        if (entry.durDiff !== null) {
+          if (entry.durDiff <= 1.5) durScore = 120;
+          else if (entry.durDiff <= 3) durScore = 95;
+          else if (entry.durDiff <= 6) durScore = 65;
+          else if (entry.durDiff <= 10) durScore = 25;
+          else if (entry.durDiff > 20) durScore = -60;
+        }
+
+        // Count how many synced candidates share essentially the same first-lyric timestamp (helps resolve exact-duration ties)
+        let consensus = 0;
+        if (entry.firstStartSec !== null && entry.cues.length >= 6) {
+          for (const other of prepared) {
+            if (
+              other.cues.length >= 6 &&
+              other.firstStartSec !== null &&
+              Math.abs(other.firstStartSec - entry.firstStartSec) <= 1.0
+            ) {
+              consensus += 1;
+            }
+          }
+        }
+
         const score =
-          (cues.length >= 8 ? 100 : 0) +
-          (hasJa ? 40 : 0) +
-          mvMatch * 25 +
-          Math.min(cues.length, 60);
-        return { item, cues, plain, score };
+          (entry.cues.length >= 8 ? 100 : 0) +
+          (entry.hasJa ? 40 : 0) +
+          (entry.isBackingTrack ? -35 : 0) +
+          entry.artistMatch * 35 +
+          durScore +
+          entry.mvMatch * 45 +
+          Math.min(entry.cues.length, 60) +
+          Math.min(consensus * 2, 16);
+
+        return { ...entry, score };
       })
       .sort((a, b) => b.score - a.score);
 
     const best = scored[0];
     if (!best) return null;
+
     if (best.cues.length >= 6) {
-      return { syncedCues: best.cues };
+      // Cluster distinct timing variants (differing by >= 1.5s at first cue) for Default vs Bunny Translator
+      const clusters: typeof scored = [best];
+      for (const cand of scored) {
+        if (clusters.length >= 4) break;
+        if (cand.cues.length < 6 || !cand.hasJa || cand.firstStartSec === null) continue;
+        // Skip wildly mismatched short/TV-size edits only if we know YouTube's duration
+        if (cand.durDiff !== null && cand.durDiff > 25) continue;
+        const isDistinct = clusters.every(
+          (cl) => cl.firstStartSec !== null && Math.abs(cl.firstStartSec - cand.firstStartSec!) >= 1.5
+        );
+        if (isDistinct) {
+          clusters.push(cand);
+        }
+      }
+
+      const variants: LrclibClusterVariant[] = clusters.map((cl, idx) => ({
+        id: idx === 0 ? 'default' : idx === 1 ? 'bunny' : `bunny-${idx}`,
+        label: idx === 0 ? 'Default' : idx === 1 ? 'Bunny' : `Bunny ${idx}`,
+        durationSec: cl.durationSec || undefined,
+        cues: cl.cues,
+      }));
+
+      return { syncedCues: best.cues, variants };
     }
+
     if (best.plain && /[\u3040-\u30ff\u4e00-\u9faf]/.test(best.plain)) {
-      return { syncedCues: [], plainLyrics: best.plain };
+      return { syncedCues: [], variants: [], plainLyrics: best.plain };
     }
     return null;
   }
@@ -1637,7 +1806,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Please paste a valid YouTube video URL or 11-character ID.' });
       }
 
-      const transcriptCacheKey = `theatre:transcript:v3:${videoId}:${category}`;
+      const transcriptCacheKey = `theatre:transcript:v8:${videoId}:${category}`;
       if (!customSubtitles) {
         const cachedTranscript = apiCache.get(transcriptCacheKey);
         if (cachedTranscript && cachedTranscript.expiresAt > Date.now()) {
@@ -1645,17 +1814,25 @@ async function startServer() {
         }
       }
 
-      const oembed = await fetch(
-        `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null);
+      const [oembed, scrapedDurationSec] = await Promise.all([
+        fetch(
+          `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+        customSubtitles ? Promise.resolve(null) : fetchYoutubeDurationSec(videoId),
+      ]);
+
+      const bodyDuration = Number(req.body?.durationSec || 0);
+      const youtubeDurationSec =
+        scrapedDurationSec || (Number.isFinite(bodyDuration) && bodyDuration > 0 ? Math.round(bodyDuration) : null);
 
       const title = String(oembed?.title || `YouTube Video (${videoId})`);
       const author = String(oembed?.author_name || 'YouTube');
       const isMusic = detectIsMusicCategory(title, author, category);
 
       let rawCues: { startSec: number; endSec: number; text: string }[] = [];
+      let lrclibVariants: LrclibClusterVariant[] = [];
       let captionLanguage = 'ja';
       let isJapaneseSource = true;
       let captionSource: 'lrclib-lyrics' | 'youtube-ja' | 'youtube-translated' | 'custom-subtitles' | 'gemini-video' = 'youtube-ja';
@@ -1667,11 +1844,12 @@ async function startServer() {
         captionLanguage = isJapaneseSource ? 'ja' : 'en';
         captionSource = 'custom-subtitles';
       } else {
-        // 1. For Music category (auto-detected or explicitly chosen), prioritize synced Music Lyrics API (LRCLIB)
+        // 1. For Music category (auto-detected or explicitly chosen), prioritize duration-matched Music Lyrics API (LRCLIB)
         if (isMusic) {
-          const lrcMatch = await fetchLrclibMusicLyrics(title, author).catch(() => null);
+          const lrcMatch = await fetchLrclibMusicLyrics(title, author, youtubeDurationSec).catch(() => null);
           if (lrcMatch?.syncedCues?.length) {
             rawCues = lrcMatch.syncedCues.slice(0, 320);
+            lrclibVariants = lrcMatch.variants;
             captionLanguage = 'ja';
             isJapaneseSource = true;
             captionSource = 'lrclib-lyrics';
@@ -1894,13 +2072,60 @@ async function startServer() {
         };
       });
 
+      const translatedByNorm = new Map<string, { romaji: string; en: string; keywords: string[] }>();
+      for (const cue of cues) {
+        const key = cue.ja.replace(/\s+/g, '').toLowerCase();
+        if (!translatedByNorm.has(key)) {
+          translatedByNorm.set(key, {
+            romaji: cue.romaji,
+            en: cue.en,
+            keywords: cue.keywords,
+          });
+        }
+      }
+
+      const translatorVariants =
+        lrclibVariants.length > 1
+          ? lrclibVariants.map((variant, vIdx) => {
+              if (vIdx === 0) {
+                return {
+                  id: variant.id,
+                  label: variant.label,
+                  durationSec: variant.durationSec,
+                  cues,
+                };
+              }
+              const mappedCues = variant.cues.slice(0, 320).map((vc, idx) => {
+                const key = vc.text.replace(/\s+/g, '').toLowerCase();
+                const hit = translatedByNorm.get(key) || cues[idx];
+                return {
+                  id: `${variant.id}-cue-${idx}`,
+                  startSec: vc.startSec,
+                  endSec: vc.endSec,
+                  ja: vc.text,
+                  romaji: hit?.romaji || kanaToRomaji(vc.text),
+                  en: hit?.en || '',
+                  keywords: hit?.keywords || [],
+                };
+              });
+              return {
+                id: variant.id,
+                label: variant.label,
+                durationSec: variant.durationSec,
+                cues: mappedCues,
+              };
+            })
+          : undefined;
+
       const payload = {
         videoId,
         title,
         author,
         captionLanguage,
         captionSource,
+        durationSec: youtubeDurationSec,
         cues,
+        ...(translatorVariants ? { translatorVariants } : {}),
       };
       if (!customSubtitles) {
         apiCache.set(transcriptCacheKey, { data: payload, expiresAt: Date.now() + CACHE_TTL_MS });

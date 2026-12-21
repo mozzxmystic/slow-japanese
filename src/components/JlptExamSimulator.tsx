@@ -1,9 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileJson, Headphones, Play, RotateCcw, XCircle } from 'lucide-react';
+import { CheckCircle2, FileJson, Headphones, Palette, Play, RotateCcw, XCircle } from 'lucide-react';
 import type { JlptLevel, JlptQuestion, OpenExamSummary } from '../types/lms';
 import { openSourceApi } from '../services/openSourceApi';
 import { JlptListeningLab } from './JlptListeningLab';
 import { shuffleJlptQuestion } from '../utils/quizShuffle';
+import { UiCustomizerPanel } from './UiCustomizerPanel';
+import {
+  alignClass,
+  densityPaddingClass,
+  radiusClass,
+  titleSizeClass,
+  useUiLayoutCustomizer,
+  type EditableSectionId,
+} from '../utils/uiLayoutCustomizer';
 
 interface JlptExamSimulatorProps {
   onRecordQuizResult: (correct: number, total: number) => void;
@@ -24,6 +33,9 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
   const [selectedExamId, setSelectedExamId] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const [customizerTarget, setCustomizerTarget] = useState<EditableSectionId>('exams_hero');
+  const { getSection } = useUiLayoutCustomizer();
 
   const [activeQuestions, setActiveQuestions] = useState<JlptQuestion[] | null>(null);
   const [qIdx, setQIdx] = useState(0);
@@ -265,23 +277,64 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
     );
   }
 
+  const examsHero = getSection('exams_hero');
+  const quizBanner = getSection('quiz_session_card');
+
   return (
     <div className={isMobile ? 'space-y-4' : 'space-y-6 pb-8'}>
-      <div className={`bg-white rounded-2xl border border-zinc-200 ${isMobile ? 'p-4 space-y-3' : 'p-5 flex flex-row items-center justify-between gap-4'}`}>
-        <div>
-          <h1 className={`${isMobile ? 'text-base' : 'text-xl'} font-bold text-zinc-900`}>
-            JLPT Exam & Practice
+      <div
+        className={`bg-white ${radiusClass(examsHero.radius)} border border-zinc-200 ${densityPaddingClass(
+          examsHero.density,
+          'compact'
+        )} ${
+          isMobile
+            ? `flex flex-col gap-3 ${alignClass(examsHero.align)}`
+            : 'flex flex-row items-center justify-between gap-4'
+        }`}
+        style={examsHero.bgColor ? { backgroundColor: examsHero.bgColor } : undefined}
+      >
+        <div className={isMobile ? `flex flex-col ${alignClass(examsHero.align)}` : ''}>
+          <h1
+            className={`${titleSizeClass(examsHero.titleSize)} font-bold text-zinc-900`}
+            style={examsHero.textColor ? { color: examsHero.textColor } : undefined}
+          >
+            {examsHero.title || 'JLPT Exam & Practice'}
           </h1>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            yentownj/jlpt-study-guide (250 Daily + 1,007 Past Exams)
-          </p>
+          {examsHero.caption && (
+            <p
+              className="text-xs text-zinc-500 mt-0.5"
+              style={examsHero.textColor ? { color: examsHero.textColor, opacity: 0.78 } : undefined}
+            >
+              {examsHero.caption}
+            </p>
+          )}
         </div>
 
-        <label className="px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 w-fit">
-          <FileJson className="w-4 h-4" />
-          <span>Import JSON</span>
-          <input type="file" accept=".json" onChange={handleImportJson} className="hidden" />
-        </label>
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setCustomizerTarget('exams_hero');
+              setCustomizerOpen(true);
+            }}
+            className="px-3 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-[#FFD21E] text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Palette className="w-3.5 h-3.5" />
+            <span>Edit UI</span>
+          </button>
+
+          <label
+            className="px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 w-fit"
+            style={{
+              ...(examsHero.buttonBgColor ? { backgroundColor: examsHero.buttonBgColor } : {}),
+              ...(examsHero.buttonTextColor ? { color: examsHero.buttonTextColor } : {}),
+            }}
+          >
+            <FileJson className="w-4 h-4" />
+            <span>{examsHero.primaryButtonText || 'Import JSON'}</span>
+            <input type="file" accept=".json" onChange={handleImportJson} className="hidden" />
+          </label>
+        </div>
       </div>
 
       {statusMsg && (
@@ -340,26 +393,41 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
           isMobile={isMobile}
         />
       ) : (
-        <div className={`bg-zinc-900 text-white rounded-3xl ${isMobile ? 'p-5 space-y-4' : 'p-6 flex flex-row items-center justify-between gap-5'}`}>
-          <div className="space-y-1.5">
+        <div
+          className={`bg-zinc-900 text-white ${radiusClass(quizBanner.radius)} ${densityPaddingClass(
+            quizBanner.density,
+            'hero'
+          )} ${isMobile ? 'space-y-4' : 'flex flex-row items-center justify-between gap-5'}`}
+          style={quizBanner.bgColor ? { backgroundColor: quizBanner.bgColor } : undefined}
+        >
+          <div className={`space-y-1.5 flex flex-col ${alignClass(quizBanner.align)}`}>
             <div className="text-xs font-semibold text-[#FFD21E]">
-              {source === 'exams'
-                ? 'yentownj Past Exam Archive'
-                : source === 'generated'
-                ? 'Unlimited OpenJLPT Mock Generator'
-                : source === 'daily'
-                ? 'Daily Practice Question Bank'
-                : 'Combined JLPT Drill (Past + OpenJLPT Mock)'}
+              {quizBanner.badgeText ||
+                (source === 'exams'
+                  ? 'yentownj Past Exam Archive'
+                  : source === 'generated'
+                  ? 'Unlimited OpenJLPT Mock Generator'
+                  : source === 'daily'
+                  ? 'Daily Practice Question Bank'
+                  : 'Combined JLPT Drill (Past + OpenJLPT Mock)')}
             </div>
-            <h2 className={`${isMobile ? 'text-lg' : 'text-2xl'} font-bold`}>
-              {level === 'ALL' ? 'Mixed N5–N1 Mock Session' : `JLPT ${level} Practice Session`}
+            <h2
+              className={`${titleSizeClass(quizBanner.titleSize)} font-bold`}
+              style={quizBanner.textColor ? { color: quizBanner.textColor } : undefined}
+            >
+              {quizBanner.title ||
+                (level === 'ALL' ? 'Mixed N5–N1 Mock Session' : `JLPT ${level} Practice Session`)}
             </h2>
-            <p className="text-xs text-zinc-300">
-              {source === 'generated'
-                ? 'Fresh randomized Kanji Reading, Vocab Cloze & Grammar questions generated live from OpenJLPT'
-                : `${questionCount} randomized questions from open-source JLPT datasets`}
+            <p
+              className="text-xs text-zinc-300"
+              style={quizBanner.textColor ? { color: quizBanner.textColor, opacity: 0.82 } : undefined}
+            >
+              {quizBanner.caption ||
+                (source === 'generated'
+                  ? 'Fresh randomized Kanji Reading, Vocab Cloze & Grammar questions generated live from OpenJLPT'
+                  : `${questionCount} randomized questions from open-source JLPT datasets`)}
             </p>
-            <div className="flex items-center gap-1.5 pt-1">
+            <div className="flex items-center gap-1.5 pt-1 flex-wrap">
               {([15, 30, 50] as const).map((cnt) => (
                 <button
                   key={cnt}
@@ -374,6 +442,17 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
                   {cnt} Qs
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomizerTarget('quiz_session_card');
+                  setCustomizerOpen(true);
+                }}
+                className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[#FFD21E] text-[10px] font-bold inline-flex items-center gap-1"
+              >
+                <Palette className="w-3 h-3" />
+                <span>Edit Card</span>
+              </button>
             </div>
           </div>
 
@@ -384,10 +463,22 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
               setSelectedExamId('');
               void startSession(questionCount);
             }}
-            className={`${isMobile ? 'w-full justify-center' : ''} px-6 py-3 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-900 font-bold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors`}
+            className={`${
+              isMobile ? 'w-full justify-center' : ''
+            } px-6 py-3 rounded-xl bg-[#FFD21E] hover:bg-amber-400 text-zinc-900 font-bold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors`}
+            style={{
+              ...(quizBanner.buttonBgColor ? { backgroundColor: quizBanner.buttonBgColor } : {}),
+              ...(quizBanner.buttonTextColor ? { color: quizBanner.buttonTextColor } : {}),
+            }}
           >
-            <Play className="w-4 h-4 fill-zinc-900" />
-            <span>{loading ? 'Loading...' : `Start ${questionCount}Q Mock`}</span>
+            <Play className="w-4 h-4 fill-current" />
+            <span>
+              {loading
+                ? 'Loading...'
+                : quizBanner.raw.primaryButtonText
+                ? quizBanner.primaryButtonText
+                : `Start ${questionCount}Q Mock`}
+            </span>
           </button>
         </div>
       )}
@@ -433,6 +524,12 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
           </div>
         </div>
       )}
+      <UiCustomizerPanel
+        open={customizerOpen}
+        onClose={() => setCustomizerOpen(false)}
+        initialSection="banners"
+        initialBannerId={customizerTarget}
+      />
     </div>
   );
 };

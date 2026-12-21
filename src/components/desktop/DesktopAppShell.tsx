@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookOpen,
-  Droplet,
+  Moon,
   FileCheck2,
   Gamepad2,
   GraduationCap,
@@ -10,6 +10,7 @@ import {
   LogIn,
   LogOut,
   Monitor,
+  Palette,
   PenSquare,
   Search,
   Smartphone,
@@ -30,6 +31,14 @@ import { CourseThumbnail } from '../CourseThumbnail';
 import { LearnLibrary, type LearnSubTab } from '../LearnLibrary';
 import { GamesHub, type GameKind } from '../GamesHub';
 import { JlptExamSimulator } from '../JlptExamSimulator';
+import { UiCustomizerPanel } from '../UiCustomizerPanel';
+import {
+  alignClass,
+  densityPaddingClass,
+  radiusClass,
+  titleSizeClass,
+  useUiLayoutCustomizer,
+} from '../../utils/uiLayoutCustomizer';
 
 export type DesktopTab = 'home' | 'learn' | 'mycourses' | 'games' | 'exams' | 'profile';
 
@@ -97,6 +106,8 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
   const [learnNavNonce, setLearnNavNonce] = useState(0);
   const [gameInitialKind, setGameInitialKind] = useState<GameKind>('hub');
   const [gameNavNonce, setGameNavNonce] = useState(0);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const { getSection } = useUiLayoutCustomizer();
   const [visitedTabs, setVisitedTabs] = useState<Set<DesktopTab>>(() => new Set([activeTab]));
 
   useEffect(() => {
@@ -139,22 +150,39 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
         ? allCourses
         : allCourses.filter((c) => c.level === levelFilter);
 
+    const hero = getSection('home_hero_desktop');
     return (
       <div className="space-y-8 pb-8">
-        <section className="rounded-3xl bg-[#FFD21E] p-8 flex items-center justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
+        <section
+          className={`${radiusClass(hero.radius)} bg-[#FFD21E] ${densityPaddingClass(
+            hero.density,
+            'hero'
+          )} flex flex-wrap items-center justify-between gap-6`}
+          style={hero.bgColor ? { backgroundColor: hero.bgColor } : undefined}
+        >
+          <div className={`space-y-2 max-w-2xl flex flex-col ${alignClass(hero.align)}`}>
             <div className="text-xs font-semibold text-zinc-800">
               {user ? `Welcome back, ${user.displayName}` : 'Open-Source Japanese Learning Platform'}
               {meta
                 ? ` · ${meta.counts.vocab.total.toLocaleString()} Vocab · ${meta.counts.kanji.total.toLocaleString()} Kanji · ${meta.counts.grammar.total} Grammar`
                 : ''}
             </div>
-            <h1 className="text-3xl font-extrabold text-zinc-950 tracking-tight text-balance">
-              Master JLPT N5 through N1 with live open-source Japanese curricula
+            <h1
+              className={`${titleSizeClass(
+                hero.titleSize
+              )} font-extrabold text-zinc-950 tracking-tight text-balance`}
+              style={hero.textColor ? { color: hero.textColor } : undefined}
+            >
+              {hero.title || 'Master JLPT N5 through N1 with live open-source Japanese curricula'}
             </h1>
-            <p className="text-sm text-zinc-800/90 leading-relaxed">
-              Study structured OpenJLPT units, explore KanjiAPI.dev readings & Jukugo compounds, train reflexes in Kanji Duck Hunt, or edit materials inside the separated CMS Studio.
-            </p>
+            {hero.caption && (
+              <p
+                className="text-sm text-zinc-800/90 leading-relaxed"
+                style={hero.textColor ? { color: hero.textColor, opacity: 0.85 } : undefined}
+              >
+                {hero.caption}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -162,15 +190,19 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
               type="button"
               onClick={() => openLearn('hub')}
               className="px-5 py-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white font-bold text-xs whitespace-nowrap shrink-0 transition-colors"
+              style={{
+                ...(hero.buttonBgColor ? { backgroundColor: hero.buttonBgColor } : {}),
+                ...(hero.buttonTextColor ? { color: hero.buttonTextColor } : {}),
+              }}
             >
-              Learn Japanese Scripts
+              {hero.primaryButtonText || 'Learn Japanese Scripts'}
             </button>
             <button
               type="button"
               onClick={() => onOpenStudio()}
               className="px-5 py-3 rounded-xl bg-white hover:bg-zinc-50 text-zinc-950 font-bold text-xs whitespace-nowrap shrink-0 transition-colors"
             >
-              Open CMS Studio
+              {hero.secondaryText || 'Open CMS Studio'}
             </button>
           </div>
         </section>
@@ -696,10 +728,10 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           >
             <img
               src="/assets/aistudio/image_ae216f88_3bf239f6.jpg"
-              alt="yukkuri"
+              alt="nihongoflash"
               className="w-7 h-7 rounded-lg object-cover shadow-xs"
             />
-            <span>{appTheme === 'blue' ? 'yukkuri' : 'KiiroNihongo'}</span>
+            <span>nihongoflash</span>
           </button>
 
           <nav className="flex items-center gap-6 text-sm font-medium text-zinc-600">
@@ -753,7 +785,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
             <span>PC & Tablet Workspace · OpenJLPT CC BY-SA 4.0 · KanjiAPI.dev · KanjiVG</span>
           </span>
           <div className="flex items-center gap-2.5 flex-wrap">
-            {/* Yellow-ish vs Blue-ish Theme Switch */}
+            {/* Light (Yellow/Cream) vs Dark (Black/Yellow/Cream) Theme Switch */}
             <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white border border-zinc-200">
               <button
                 type="button"
@@ -763,19 +795,28 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
                 }`}
               >
                 <Sun className="w-3 h-3" />
-                <span>Yellow</span>
+                <span>Light</span>
               </button>
               <button
                 type="button"
-                onClick={() => onChangeTheme('blue')}
+                onClick={() => onChangeTheme('dark')}
                 className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-colors ${
-                  appTheme === 'blue' ? 'bg-blue-600 text-white' : 'text-zinc-600'
+                  appTheme === 'dark' ? 'bg-zinc-950 text-[#FFD21E] ring-1 ring-[#FFD21E]/60' : 'text-zinc-600'
                 }`}
               >
-                <Droplet className="w-3 h-3" />
-                <span>Blue</span>
+                <Moon className="w-3 h-3" />
+                <span>Dark</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setCustomizerOpen(true)}
+              className="px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-[#FFD21E] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Edit UI</span>
+            </button>
 
             <button
               type="button"
@@ -840,6 +881,11 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
 
         <main className="flex-1 min-w-0 px-6 pt-5">{renderBody()}</main>
       </div>
+      <UiCustomizerPanel
+        open={customizerOpen}
+        onClose={() => setCustomizerOpen(false)}
+        initialSection="all"
+      />
     </div>
   );
 };

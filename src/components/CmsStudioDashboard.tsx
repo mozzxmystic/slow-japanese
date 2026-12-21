@@ -42,11 +42,11 @@ interface CmsStudioDashboardProps {
 const LEVELS: JlptLevel[] = ['N5', 'N4', 'N3', 'N2', 'N1'];
 
 const DEFAULT_THUMBNAIL_EMBLEMS: Record<JlptLevel, { kana: string; bg: string; accent: string }> = {
-  N5: { kana: 'あ', bg: 'bg-amber-100', accent: 'text-amber-900' },
-  N4: { kana: '漢', bg: 'bg-sky-100', accent: 'text-sky-900' },
-  N3: { kana: '語', bg: 'bg-emerald-100', accent: 'text-emerald-900' },
-  N2: { kana: '文', bg: 'bg-purple-100', accent: 'text-purple-900' },
-  N1: { kana: '極', bg: 'bg-rose-100', accent: 'text-rose-900' },
+  N5: { kana: 'あ', bg: 'bg-[#FFD21E]', accent: 'text-zinc-950' },
+  N4: { kana: '漢', bg: 'bg-amber-50', accent: 'text-amber-900' },
+  N3: { kana: '語', bg: 'bg-zinc-100', accent: 'text-zinc-900' },
+  N2: { kana: '文', bg: 'bg-zinc-900', accent: 'text-[#FFD21E]' },
+  N1: { kana: '極', bg: 'bg-zinc-950', accent: 'text-amber-100' },
 };
 
 export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
@@ -438,7 +438,7 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
       <header className="bg-zinc-950 text-white border-b border-zinc-800 px-6 py-3.5 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-8">
           <div className="text-base font-bold tracking-tight whitespace-nowrap shrink-0">
-            KiiroNihongo Studio
+            nihongoflash Studio
           </div>
 
           <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-zinc-300">

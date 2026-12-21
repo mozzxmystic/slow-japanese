@@ -177,7 +177,7 @@ export interface StrokeOrderData {
   strokes: StrokeOrderPath[];
 }
 
-export type AppTheme = 'yellow' | 'blue';
+export type AppTheme = 'yellow' | 'dark';
 
 export interface KanjiFinderCandidate {
   kanji: string;

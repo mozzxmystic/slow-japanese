@@ -2,11 +2,11 @@ import React from 'react';
 import type { CourseItem, JlptLevel } from '../types/lms';
 
 export const LEVEL_EMBLEM: Record<JlptLevel, { kana: string; bg: string; accent: string }> = {
-  N5: { kana: 'あ', bg: 'bg-amber-100', accent: 'text-amber-900' },
-  N4: { kana: '漢', bg: 'bg-sky-100', accent: 'text-sky-900' },
-  N3: { kana: '語', bg: 'bg-emerald-100', accent: 'text-emerald-900' },
-  N2: { kana: '文', bg: 'bg-purple-100', accent: 'text-purple-900' },
-  N1: { kana: '極', bg: 'bg-rose-100', accent: 'text-rose-900' },
+  N5: { kana: 'あ', bg: 'bg-[#FFD21E]', accent: 'text-zinc-950' },
+  N4: { kana: '漢', bg: 'bg-amber-50', accent: 'text-amber-900' },
+  N3: { kana: '語', bg: 'bg-zinc-100', accent: 'text-zinc-900' },
+  N2: { kana: '文', bg: 'bg-zinc-900', accent: 'text-[#FFD21E]' },
+  N1: { kana: '極', bg: 'bg-zinc-950', accent: 'text-amber-100' },
 };
 
 interface CourseThumbnailProps {

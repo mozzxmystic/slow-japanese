@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Gamepad2, Sparkles } from 'lucide-react';
+import { ArrowLeft, Gamepad2, Palette, Sparkles } from 'lucide-react';
 import type { JlptLevel } from '../types/lms';
 import { KanjiFlashcards } from './KanjiFlashcards';
 import { KanjiDuckHunt } from './KanjiDuckHunt';
@@ -7,6 +7,16 @@ import { KanjiTileMatch } from './KanjiTileMatch';
 import { SoundGuessGame } from './SoundGuessGame';
 import { LetterTracing } from './LetterTracing';
 import { TheatreImmersion } from './TheatreImmersion';
+import { NewStarburstBadge } from './NewStarburstBadge';
+import { UiCustomizerPanel } from './UiCustomizerPanel';
+import { useUiCustomizer } from '../utils/uiCustomizer';
+import {
+  alignClass,
+  densityPaddingClass,
+  radiusClass,
+  titleSizeClass,
+  useUiLayoutCustomizer,
+} from '../utils/uiLayoutCustomizer';
 
 export type GameKind = 'hub' | 'flashcards' | 'duckhunt' | 'tiles' | 'sound' | 'tracing' | 'theatre';
 
@@ -218,44 +228,6 @@ const SoundGuessGameIcon: React.FC = () => (
   </svg>
 );
 
-const NewStarburstBadge: React.FC = () => (
-  <svg
-    viewBox="0 0 64 64"
-    aria-label="New feature"
-    className="w-11 h-11 drop-shadow-sm select-none -rotate-6"
-  >
-    <polygon
-      points="32,2 37.8,11.2 47.6,6.1 48.2,17 59.1,16.8 54.4,26.8 63.4,32 54.4,37.2 59.1,47.2 48.2,47 47.6,57.9 37.8,52.8 32,62 26.2,52.8 16.4,57.9 15.8,47 4.9,47.2 9.6,37.2 0.6,32 9.6,26.8 4.9,16.8 15.8,17 16.4,6.1 26.2,11.2"
-      fill="#EF4444"
-      stroke="#991B1B"
-      strokeWidth="1.6"
-      strokeLinejoin="round"
-    />
-    <circle
-      cx="32"
-      cy="32"
-      r="19"
-      fill="none"
-      stroke="#FDE047"
-      strokeWidth="1.5"
-      strokeDasharray="2.4 2.4"
-    />
-    <text
-      x="32"
-      y="33.5"
-      textAnchor="middle"
-      dominantBaseline="central"
-      transform="rotate(-12 32 32)"
-      fontSize="14.5"
-      fontWeight="900"
-      letterSpacing="0.5"
-      fill="#FEF08A"
-    >
-      NEW
-    </text>
-  </svg>
-);
-
 const BannerTrophyIllustration: React.FC = () => (
   <svg viewBox="0 0 112 112" className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 drop-shadow-sm select-none" aria-label="Trophy">
     <defs>
@@ -430,6 +402,9 @@ export const GamesHub: React.FC<GamesHubProps> = ({
 }) => {
   const isMobile = layoutMode === 'mobile';
   const [activeGame, setActiveGame] = useState<GameKind>(initialGame);
+  const { getCardVisual } = useUiCustomizer();
+  const { getSection } = useUiLayoutCustomizer();
+  const [customizerOpen, setCustomizerOpen] = useState(false);
   const [visitedGames, setVisitedGames] = useState<Set<GameKind>>(() =>
     initialGame !== 'hub' ? new Set([initialGame]) : new Set()
   );
@@ -545,175 +520,321 @@ export const GamesHub: React.FC<GamesHubProps> = ({
     <div className="space-y-5 pb-6">
       {/* Keep already-started activities (e.g. Theatre video session) alive in background */}
       {visitedGames.size > 0 && <div className="hidden">{renderVisitedActivities()}</div>}
-      {/* Daily Challenge Banner (Inspired by Game Hub Reference) */}
-      <div className="rounded-3xl bg-gradient-to-br from-[#FFD21E] to-amber-400 p-5 sm:p-6 border border-amber-300 shadow-xs flex items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/75 text-zinc-950 text-[11px] font-extrabold">
-            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-            <span>Interactive Arcade</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-zinc-950 tracking-tight">
-            Japanese Games
-          </h1>
-          <p className="text-xs sm:text-sm text-zinc-900/85 max-w-md">
-            Master Kun/On readings, shoot matching Kanji ducks, or earn 3 stars tracing official Japanese strokes.
-          </p>
-          <button
-            type="button"
-            onClick={() => selectGame('duckhunt')}
-            className="mt-1 px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+      {/* Daily Challenge Banner */}
+      {(() => {
+        const hero = getSection('games_hero');
+        return (
+          <div
+            className={`${radiusClass(hero.radius)} ${
+              hero.bgColor ? '' : 'bg-gradient-to-br from-[#FFD21E] to-amber-400'
+            } ${densityPaddingClass(
+              hero.density,
+              'hero'
+            )} border border-amber-300 shadow-xs flex items-center justify-between gap-4`}
+            style={hero.bgColor ? { backgroundColor: hero.bgColor } : undefined}
           >
-            <Gamepad2 className="w-3.5 h-3.5" />
-            <span>Quick Play Duck Hunt</span>
-          </button>
-        </div>
+            <div className={`space-y-1.5 flex-1 flex flex-col ${alignClass(hero.align)}`}>
+              {hero.badgeText && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/75 text-zinc-950 text-[11px] font-extrabold">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                  <span>{hero.badgeText}</span>
+                </div>
+              )}
+              <h1
+                className={`${titleSizeClass(
+                  hero.titleSize
+                )} font-extrabold text-zinc-950 tracking-tight`}
+                style={hero.textColor ? { color: hero.textColor } : undefined}
+              >
+                {hero.title || 'Japanese Games'}
+              </h1>
+              {hero.caption && (
+                <p
+                  className="text-xs sm:text-sm text-zinc-900/85 max-w-md"
+                  style={hero.textColor ? { color: hero.textColor, opacity: 0.85 } : undefined}
+                >
+                  {hero.caption}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => selectGame('duckhunt')}
+                className="mt-1 px-4 py-2 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                style={{
+                  ...(hero.buttonBgColor ? { backgroundColor: hero.buttonBgColor } : {}),
+                  ...(hero.buttonTextColor ? { color: hero.buttonTextColor } : {}),
+                }}
+              >
+                <Gamepad2 className="w-3.5 h-3.5" />
+                <span>{hero.primaryButtonText || 'Quick Play Duck Hunt'}</span>
+              </button>
+            </div>
 
-        <div className="flex items-center justify-center shrink-0">
-          <BannerTrophyIllustration />
-        </div>
-      </div>
+            {hero.showIcon && (
+              <div className="flex items-center justify-center shrink-0">
+                <BannerTrophyIllustration />
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Category Game Tiles Grid */}
-      <div className="space-y-3">
-        <h2 className="text-sm font-extrabold text-zinc-900">Choose a Game or Activity</h2>
+      {(() => {
+        const flashcardsVis = getCardVisual('game_flashcards');
+        const duckVis = getCardVisual('game_duckhunt');
+        const tilesVis = getCardVisual('game_tiles');
+        const soundVis = getCardVisual('game_sound');
+        const tracingVis = getCardVisual('game_tracing');
+        const theatreVis = getCardVisual('game_theatre');
 
-        <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'} gap-3.5`}>
-          {/* Card 1: Kanji Flashcards */}
-          <button
-            type="button"
-            onClick={() => selectGame('flashcards')}
-            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-          >
-            <div className="w-full h-24 rounded-2xl bg-amber-50 flex items-center justify-center">
-              <FlashcardsGameIcon />
-            </div>
-            <div>
-              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-                Kanji Flashcards
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                Kun/On, Romaji & Jukugo cards
-              </div>
-              <div className="text-[11px] font-bold text-amber-700 mt-2 tabular-nums">
-                {masteredKanji.length} mastered →
-              </div>
-            </div>
-          </button>
+        const iconBoxStyle = (vis: ReturnType<typeof getCardVisual>): React.CSSProperties =>
+          vis.hasImage
+            ? {
+                backgroundColor: vis.bgColor,
+                backgroundImage: `url(${vis.bgImage})`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+              }
+            : { backgroundColor: vis.bgColor };
 
-          {/* Card 2: Kanji Duck Hunt */}
-          <button
-            type="button"
-            onClick={() => selectGame('duckhunt')}
-            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-          >
-            <div className="w-full h-24 rounded-2xl bg-sky-50 flex items-center justify-center">
-              <DuckHuntGameIcon />
+        return (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-zinc-900">Choose a Game or Activity</h2>
+              <button
+                type="button"
+                onClick={() => setCustomizerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-950 hover:bg-zinc-800 text-[#FFD21E] text-[11px] font-extrabold transition-colors"
+              >
+                <Palette className="w-3 h-3" />
+                <span>Edit UI</span>
+              </button>
             </div>
-            <div>
-              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-                Kanji Duck Hunt
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                Shoot the asked Kanji duck
-              </div>
-              <div className="text-[11px] font-bold text-sky-700 mt-2 tabular-nums">
-                Best: {highScore} pts →
-              </div>
-            </div>
-          </button>
 
-          {/* Card 3: Kanji Tile Match */}
-          <button
-            type="button"
-            onClick={() => selectGame('tiles')}
-            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-          >
-            <div className="w-full h-24 rounded-2xl bg-purple-50 flex items-center justify-center">
-              <KanjiTilesGameIcon />
-            </div>
-            <div>
-              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-                Kanji Tiles
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                Pair kanji with its meaning
-              </div>
-              <div className="text-[11px] font-bold text-purple-700 mt-2">
-                Match Pairs →
-              </div>
-            </div>
-          </button>
+            <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'} gap-3.5`}>
+              {/* Card 1: Kanji Flashcards */}
+              <button
+                type="button"
+                onClick={() => selectGame('flashcards')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                {flashcardsVis.showBadge && (
+                  <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                    <NewStarburstBadge
+                      label={flashcardsVis.badgeText}
+                      bgColor={flashcardsVis.badgeColor}
+                    />
+                  </div>
+                )}
+                <div
+                  className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+                  style={iconBoxStyle(flashcardsVis)}
+                >
+                  {flashcardsVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+                  <div className="relative z-10 drop-shadow-sm">
+                    <FlashcardsGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    Kanji Flashcards
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Kun/On, Romaji & Jukugo cards
+                  </div>
+                  <div
+                    className="text-[11px] font-bold mt-2 tabular-nums"
+                    style={{ color: flashcardsVis.accentColor }}
+                  >
+                    {masteredKanji.length} mastered →
+                  </div>
+                </div>
+              </button>
 
-          {/* Card 4: Sound Quiz */}
-          <button
-            type="button"
-            onClick={() => selectGame('sound')}
-            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-          >
-            <div className="w-full h-24 rounded-2xl bg-indigo-50 flex items-center justify-center">
-              <SoundGuessGameIcon />
-            </div>
-            <div>
-              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-                Sound Quiz
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                Listen & guess the Japanese word
-              </div>
-              <div className="text-[11px] font-bold text-indigo-700 mt-2">
-                Train Your Ear →
-              </div>
-            </div>
-          </button>
+              {/* Card 2: Kanji Duck Hunt */}
+              <button
+                type="button"
+                onClick={() => selectGame('duckhunt')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                {duckVis.showBadge && (
+                  <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                    <NewStarburstBadge label={duckVis.badgeText} bgColor={duckVis.badgeColor} />
+                  </div>
+                )}
+                <div
+                  className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+                  style={iconBoxStyle(duckVis)}
+                >
+                  {duckVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+                  <div className="relative z-10 drop-shadow-sm">
+                    <DuckHuntGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    Kanji Duck Hunt
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Shoot the asked Kanji duck
+                  </div>
+                  <div
+                    className="text-[11px] font-bold mt-2 tabular-nums"
+                    style={{ color: duckVis.accentColor }}
+                  >
+                    Best: {highScore} pts →
+                  </div>
+                </div>
+              </button>
 
-          {/* Card 3: Official Stroke Tracing */}
-          <button
-            type="button"
-            onClick={() => selectGame('tracing')}
-            className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-          >
-            <div className="w-full h-24 rounded-2xl bg-emerald-50 flex items-center justify-center">
-              <TracingGameIcon />
-            </div>
-            <div>
-              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-                Stroke Order Tracing
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                Hiragana, Katakana & Kanji tracing
-              </div>
-              <div className="text-[11px] font-bold text-emerald-700 mt-2">
-                3-Star Practice →
-              </div>
-            </div>
-          </button>
+              {/* Card 3: Kanji Tile Match */}
+              <button
+                type="button"
+                onClick={() => selectGame('tiles')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                {tilesVis.showBadge && (
+                  <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                    <NewStarburstBadge label={tilesVis.badgeText} bgColor={tilesVis.badgeColor} />
+                  </div>
+                )}
+                <div
+                  className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+                  style={iconBoxStyle(tilesVis)}
+                >
+                  {tilesVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+                  <div className="relative z-10 drop-shadow-sm">
+                    <KanjiTilesGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    Kanji Tiles
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Pair kanji with its meaning
+                  </div>
+                  <div className="text-[11px] font-bold mt-2" style={{ color: tilesVis.accentColor }}>
+                    Match Pairs →
+                  </div>
+                </div>
+              </button>
 
-          {/* Card 4: Theatre (Video Immersion) with Top-Left NEW Starburst Badge */}
-          <button
-            type="button"
-            onClick={() => selectGame('theatre')}
-            className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-          >
-            <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
-              <NewStarburstBadge />
+              {/* Card 4: Sound Quiz */}
+              <button
+                type="button"
+                onClick={() => selectGame('sound')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                {soundVis.showBadge && (
+                  <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                    <NewStarburstBadge label={soundVis.badgeText} bgColor={soundVis.badgeColor} />
+                  </div>
+                )}
+                <div
+                  className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+                  style={iconBoxStyle(soundVis)}
+                >
+                  {soundVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+                  <div className="relative z-10 drop-shadow-sm">
+                    <SoundGuessGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    Sound Quiz
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Listen & guess the Japanese word
+                  </div>
+                  <div className="text-[11px] font-bold mt-2" style={{ color: soundVis.accentColor }}>
+                    Train Your Ear →
+                  </div>
+                </div>
+              </button>
+
+              {/* Card 5: Official Stroke Tracing */}
+              <button
+                type="button"
+                onClick={() => selectGame('tracing')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                {tracingVis.showBadge && (
+                  <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                    <NewStarburstBadge
+                      label={tracingVis.badgeText}
+                      bgColor={tracingVis.badgeColor}
+                    />
+                  </div>
+                )}
+                <div
+                  className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+                  style={iconBoxStyle(tracingVis)}
+                >
+                  {tracingVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+                  <div className="relative z-10 drop-shadow-sm">
+                    <TracingGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    Stroke Order Tracing
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Hiragana, Katakana & Kanji tracing
+                  </div>
+                  <div className="text-[11px] font-bold mt-2" style={{ color: tracingVis.accentColor }}>
+                    3-Star Practice →
+                  </div>
+                </div>
+              </button>
+
+              {/* Card 6: Theatre (Video Immersion) */}
+              <button
+                type="button"
+                onClick={() => selectGame('theatre')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                {theatreVis.showBadge && (
+                  <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                    <NewStarburstBadge
+                      label={theatreVis.badgeText}
+                      bgColor={theatreVis.badgeColor}
+                    />
+                  </div>
+                )}
+                <div
+                  className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+                  style={iconBoxStyle(theatreVis)}
+                >
+                  {theatreVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+                  <div className="relative z-10 drop-shadow-sm">
+                    <TheatreGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    Theatre
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Video immersion & live subtitles
+                  </div>
+                  <div className="text-[11px] font-bold mt-2" style={{ color: theatreVis.accentColor }}>
+                    Watch & Transcribe →
+                  </div>
+                </div>
+              </button>
             </div>
-            <div className="w-full h-24 rounded-2xl bg-zinc-100 flex items-center justify-center">
-              <TheatreGameIcon />
-            </div>
-            <div>
-              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-                Theatre
-              </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                Video immersion & live subtitles
-              </div>
-              <div className="text-[11px] font-bold text-rose-600 mt-2">
-                Watch & Transcribe →
-              </div>
-            </div>
-          </button>
-        </div>
-      </div>
+          </div>
+        );
+      })()}
+
+      <UiCustomizerPanel
+        open={customizerOpen}
+        onClose={() => setCustomizerOpen(false)}
+        initialSection="games"
+      />
     </div>
   );
 };

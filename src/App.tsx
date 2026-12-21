@@ -26,6 +26,7 @@ import { CmsStudioDashboard } from './components/CmsStudioDashboard';
 import { SplashScreen } from './components/SplashScreen';
 import { MobileAppShell, type MobileTab } from './components/mobile/MobileAppShell';
 import { DesktopAppShell, type DesktopTab } from './components/desktop/DesktopAppShell';
+import { startSilentListeningPrefetch } from './utils/listeningAudioCache';
 
 type WorkspaceMode = 'student' | 'studio';
 
@@ -60,7 +61,8 @@ function LMSApp() {
   const [studioTarget, setStudioTarget] = useState<StudioTarget | null>(null);
   const [appTheme, setAppTheme] = useState<AppTheme>(() => {
     if (typeof window === 'undefined') return 'yellow';
-    return window.localStorage.getItem('kiiro_app_theme') === 'blue' ? 'blue' : 'yellow';
+    const saved = window.localStorage.getItem('kiiro_app_theme');
+    return saved === 'dark' || saved === 'blue' ? 'dark' : 'yellow';
   });
   const [showSplash, setShowSplash] = useState<boolean>(true);
 
@@ -95,6 +97,11 @@ function LMSApp() {
     document.documentElement.setAttribute('data-theme', appTheme);
     window.localStorage.setItem('kiiro_app_theme', appTheme);
   }, [appTheme]);
+
+  // Silently download and cache JLPT listening audio into device IndexedDB
+  useEffect(() => {
+    startSilentListeningPrefetch(3500);
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
@@ -271,7 +278,7 @@ function LMSApp() {
   }, []);
 
   const handleToggleTheme = useCallback((next?: AppTheme) => {
-    setAppTheme((prev) => next || (prev === 'yellow' ? 'blue' : 'yellow'));
+    setAppTheme((prev) => next || (prev === 'yellow' ? 'dark' : 'yellow'));
   }, []);
 
   const studentShell = isSmallScreen ? (
@@ -316,11 +323,11 @@ function LMSApp() {
         <div className="flex items-center gap-2.5">
           <img
             src="/assets/aistudio/image_ae216f88_3bf239f6.jpg"
-            alt="yukkuri icon"
+            alt="nihongoflash icon"
             className="w-8 h-8 rounded-xl object-cover shadow-xs"
           />
           <span className="text-base font-extrabold text-zinc-950 whitespace-nowrap shrink-0">
-            {appTheme === 'blue' ? 'yukkuri Mobile' : 'KiiroNihongo Mobile'}
+            nihongoflash Mobile
           </span>
         </div>
 
@@ -334,23 +341,23 @@ function LMSApp() {
                 appTheme === 'yellow' ? 'bg-[#FFD21E] text-zinc-950 shadow-xs' : 'text-zinc-600'
               }`}
             >
-              Yellow
+              Light
             </button>
             <button
               type="button"
-              onClick={() => handleToggleTheme('blue')}
+              onClick={() => handleToggleTheme('dark')}
               className={`px-2.5 py-1 rounded-lg transition-colors ${
-                appTheme === 'blue' ? 'bg-blue-600 text-white shadow-xs' : 'text-zinc-600'
+                appTheme === 'dark' ? 'bg-zinc-950 text-[#FFD21E] shadow-xs ring-1 ring-[#FFD21E]/50' : 'text-zinc-600'
               }`}
             >
-              Blue
+              Dark
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => setShowSplash(true)}
-            className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold whitespace-nowrap shrink-0"
+            className="px-3 py-2 rounded-xl bg-[#FFF7D6] hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold whitespace-nowrap shrink-0"
           >
             Play Splash
           </button>

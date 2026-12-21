@@ -313,14 +313,8 @@ const BlueYukkuriSplash: React.FC<{
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
   onFinish,
-  appTheme = 'yellow',
   isEmbeddedPreview = false,
 }) => {
-  if (appTheme === 'blue') {
-    return (
-      <BlueYukkuriSplash onFinish={onFinish} isEmbeddedPreview={isEmbeddedPreview} />
-    );
-  }
   return <YellowFlashSplash onFinish={onFinish} isEmbeddedPreview={isEmbeddedPreview} />;
 };
 

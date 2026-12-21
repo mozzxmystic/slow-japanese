@@ -4,6 +4,7 @@ import {
   BookOpen,
   Camera,
   Check,
+  Palette,
   PenTool,
   Search,
   Sparkles,
@@ -30,6 +31,16 @@ import { speakJapanese } from '../utils/japanese';
 import { KanjiFinder } from './KanjiFinder';
 import { LetterTracing } from './LetterTracing';
 import { VocabGrammarLibrary } from './VocabGrammarLibrary';
+import { NewStarburstBadge } from './NewStarburstBadge';
+import { UiCustomizerPanel } from './UiCustomizerPanel';
+import { useUiCustomizer } from '../utils/uiCustomizer';
+import {
+  alignClass,
+  densityPaddingClass,
+  radiusClass,
+  titleSizeClass,
+  useUiLayoutCustomizer,
+} from '../utils/uiLayoutCustomizer';
 
 export type LearnSubTab = 'hub' | 'hiragana' | 'katakana' | 'kanji' | 'finder' | 'tracing' | 'dictionary';
 
@@ -122,6 +133,9 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
 }) => {
   const isMobile = layoutMode === 'mobile';
   const [subTab, setSubTab] = useState<LearnSubTab>(initialSubTab);
+  const { getCardVisual } = useUiCustomizer();
+  const { getSection } = useUiLayoutCustomizer();
+  const [customizerOpen, setCustomizerOpen] = useState(false);
 
   // Selected Kana inspector
   const [selectedKana, setSelectedKana] = useState<KanaCell>({
@@ -1025,139 +1039,252 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
     );
   };
 
-  const renderLearnHub = () => (
-    <div className="space-y-4">
-      <div className="rounded-3xl bg-gradient-to-br from-[#FFD21E] to-amber-400 p-5 sm:p-6 border border-amber-300 shadow-xs">
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/75 text-zinc-950 text-[11px] font-extrabold">
-          <BookOpen className="w-3.5 h-3.5 text-amber-700" />
-          <span>Separated Study Hub</span>
+  const renderLearnHub = () => {
+    const hero = getSection('learn_hero');
+    const kanaVis = getCardVisual('learn_kana');
+    const kanjiVis = getCardVisual('learn_kanji');
+    const finderVis = getCardVisual('learn_finder');
+    const tracingVis = getCardVisual('learn_tracing');
+    const dictVis = getCardVisual('learn_dictionary');
+
+    const iconBoxStyle = (vis: ReturnType<typeof getCardVisual>): React.CSSProperties =>
+      vis.hasImage
+        ? {
+            backgroundColor: vis.bgColor,
+            backgroundImage: `url(${vis.bgImage})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+          }
+        : { backgroundColor: vis.bgColor };
+
+    return (
+      <div className="space-y-4">
+        <div
+          className={`${radiusClass(hero.radius)} ${
+            hero.bgColor ? '' : 'bg-gradient-to-br from-[#FFD21E] to-amber-400'
+          } ${densityPaddingClass(hero.density, 'hero')} border border-amber-300 shadow-xs flex flex-col ${alignClass(
+            hero.align
+          )}`}
+          style={hero.bgColor ? { backgroundColor: hero.bgColor } : undefined}
+        >
+          <div className="w-full flex items-center justify-between gap-2 flex-wrap">
+            {hero.badgeText ? (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/75 text-zinc-950 text-[11px] font-extrabold">
+                {hero.showIcon && <BookOpen className="w-3.5 h-3.5 text-amber-700" />}
+                <span>{hero.badgeText}</span>
+              </div>
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              onClick={() => setCustomizerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-950 hover:bg-zinc-800 text-[#FFD21E] text-[11px] font-extrabold transition-colors"
+            >
+              <Palette className="w-3 h-3" />
+              <span>Edit UI</span>
+            </button>
+          </div>
+          <h1
+            className={`${titleSizeClass(hero.titleSize)} font-extrabold text-zinc-950 tracking-tight mt-1.5`}
+            style={hero.textColor ? { color: hero.textColor } : undefined}
+          >
+            {hero.title || 'Learn Japanese Scripts'}
+          </h1>
+          {hero.caption && (
+            <p
+              className="text-xs sm:text-sm text-zinc-900/85 mt-1 max-w-xl"
+              style={hero.textColor ? { color: hero.textColor, opacity: 0.85 } : undefined}
+            >
+              {hero.caption}
+            </p>
+          )}
         </div>
-        <h1 className="text-xl sm:text-2xl font-extrabold text-zinc-950 tracking-tight mt-1.5">
-          Learn Japanese Scripts
-        </h1>
-        <p className="text-xs sm:text-sm text-zinc-900/85 mt-1 max-w-xl">
-          Choose Hiragana & Katakana charts, browse the N5–N1 Kanji Library, search 7,800+ words & grammar, snap or draw with Kanji Finder, or trace stroke order.
-        </p>
+
+        <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'} gap-3.5`}>
+          <button
+            type="button"
+            onClick={() => setSubTab('hiragana')}
+            className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            {kanaVis.showBadge && (
+              <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                <NewStarburstBadge label={kanaVis.badgeText} bgColor={kanaVis.badgeColor} />
+              </div>
+            )}
+            <div
+              className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+              style={iconBoxStyle(kanaVis)}
+            >
+              {kanaVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+              <div className="relative z-10 drop-shadow-sm">
+                <KanaHubIcon />
+              </div>
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Hiragana & Katakana
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Audio charts, dakuten, blends & variations
+              </div>
+              <div className="text-[11px] font-bold mt-2" style={{ color: kanaVis.accentColor }}>
+                Open Kana Library →
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('kanji')}
+            className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            {kanjiVis.showBadge && (
+              <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                <NewStarburstBadge label={kanjiVis.badgeText} bgColor={kanjiVis.badgeColor} />
+              </div>
+            )}
+            <div
+              className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+              style={iconBoxStyle(kanjiVis)}
+            >
+              {kanjiVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+              <div className="relative z-10 drop-shadow-sm">
+                <KanjiHubIcon />
+              </div>
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Kanji Library (N5–N1)
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Kun/On readings, Jukugo & floating cards
+              </div>
+              <div
+                className="text-[11px] font-bold mt-2 tabular-nums"
+                style={{ color: kanjiVis.accentColor }}
+              >
+                {masteredKanji.length} learned →
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFinderInitialMode('photo');
+              setFinderReturnToKanji(false);
+              setSubTab('finder');
+            }}
+            className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            {finderVis.showBadge && (
+              <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                <NewStarburstBadge label={finderVis.badgeText} bgColor={finderVis.badgeColor} />
+              </div>
+            )}
+            <div
+              className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+              style={iconBoxStyle(finderVis)}
+            >
+              {finderVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+              <div className="relative z-10 drop-shadow-sm">
+                <FinderHubIcon />
+              </div>
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Kanji Finder
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Quick snapshot camera or hand-drawn lookup
+              </div>
+              <div className="text-[11px] font-bold mt-2" style={{ color: finderVis.accentColor }}>
+                Open Finder →
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTracingReturnTarget({ tab: 'hub' });
+              setSubTab('tracing');
+            }}
+            className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+          >
+            {tracingVis.showBadge && (
+              <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                <NewStarburstBadge label={tracingVis.badgeText} bgColor={tracingVis.badgeColor} />
+              </div>
+            )}
+            <div
+              className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5"
+              style={iconBoxStyle(tracingVis)}
+            >
+              {tracingVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+              <div className="relative z-10 drop-shadow-sm">
+                <TracingHubIcon />
+              </div>
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                Stroke Order Tracing
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                Guided KanjiVG stroke numbers & canvas
+              </div>
+              <div className="text-[11px] font-bold mt-2" style={{ color: tracingVis.accentColor }}>
+                Practice Writing →
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('dictionary')}
+            className="relative col-span-2 lg:col-span-2 text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-row items-center gap-4 transition-all shadow-xs active:scale-[0.98]"
+          >
+            {dictVis.showBadge && (
+              <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                <NewStarburstBadge label={dictVis.badgeText} bgColor={dictVis.badgeColor} />
+              </div>
+            )}
+            <div
+              className="relative w-24 h-24 rounded-2xl flex items-center justify-center shrink-0 overflow-hidden border border-black/5"
+              style={iconBoxStyle(dictVis)}
+            >
+              {dictVis.hasImage && <div className="absolute inset-0 bg-black/20" />}
+              <div className="relative z-10 drop-shadow-sm">
+                <DictionaryHubIcon />
+              </div>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[10px] font-extrabold mb-1">
+                <span>OpenJLPT + KanjiAPI.dev</span>
+              </div>
+              <div className="font-extrabold text-sm sm:text-base text-zinc-950 leading-snug">
+                Word, Jukugo & Grammar Library
+              </div>
+              <div className="text-[11px] sm:text-xs text-zinc-500 mt-0.5 leading-snug">
+                Search 7,811 words (N5–N1), live Jukugo compounds like 徐行, and 526 grammar points with sentences
+              </div>
+              <div className="text-[11px] font-bold mt-2" style={{ color: dictVis.accentColor }}>
+                Browse Full Dictionary →
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <UiCustomizerPanel
+          open={customizerOpen}
+          onClose={() => setCustomizerOpen(false)}
+          initialSection="banners"
+          initialBannerId="learn_hero"
+        />
       </div>
-
-      <div className={`grid ${isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'} gap-3.5`}>
-        <button
-          type="button"
-          onClick={() => setSubTab('hiragana')}
-          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-        >
-          <div className="w-full h-24 rounded-2xl bg-amber-50 flex items-center justify-center">
-            <KanaHubIcon />
-          </div>
-          <div>
-            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-              Hiragana & Katakana
-            </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-              Audio charts, dakuten, blends & variations
-            </div>
-            <div className="text-[11px] font-bold text-amber-700 mt-2">
-              Open Kana Library →
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('kanji')}
-          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-        >
-          <div className="w-full h-24 rounded-2xl bg-sky-50 flex items-center justify-center">
-            <KanjiHubIcon />
-          </div>
-          <div>
-            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-              Kanji Library (N5–N1)
-            </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-              Kun/On readings, Jukugo & floating cards
-            </div>
-            <div className="text-[11px] font-bold text-sky-700 mt-2 tabular-nums">
-              {masteredKanji.length} learned →
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setFinderInitialMode('photo');
-            setFinderReturnToKanji(false);
-            setSubTab('finder');
-          }}
-          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-        >
-          <div className="w-full h-24 rounded-2xl bg-rose-50 flex items-center justify-center">
-            <FinderHubIcon />
-          </div>
-          <div>
-            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-              Kanji Finder
-            </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-              Quick snapshot camera or hand-drawn lookup
-            </div>
-            <div className="text-[11px] font-bold text-rose-700 mt-2">
-              Open Finder →
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setTracingReturnTarget({ tab: 'hub' });
-            setSubTab('tracing');
-          }}
-          className="text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
-        >
-          <div className="w-full h-24 rounded-2xl bg-emerald-50 flex items-center justify-center">
-            <TracingHubIcon />
-          </div>
-          <div>
-            <div className="font-extrabold text-sm text-zinc-950 leading-snug">
-              Stroke Order Tracing
-            </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-              Guided KanjiVG stroke numbers & canvas
-            </div>
-            <div className="text-[11px] font-bold text-emerald-700 mt-2">
-              Practice Writing →
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('dictionary')}
-          className="col-span-2 lg:col-span-2 text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-row items-center gap-4 transition-all shadow-xs active:scale-[0.98]"
-        >
-          <div className="w-24 h-24 rounded-2xl bg-violet-50 flex items-center justify-center shrink-0">
-            <DictionaryHubIcon />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[10px] font-extrabold mb-1">
-              <span>OpenJLPT + KanjiAPI.dev</span>
-            </div>
-            <div className="font-extrabold text-sm sm:text-base text-zinc-950 leading-snug">
-              Word, Jukugo & Grammar Library
-            </div>
-            <div className="text-[11px] sm:text-xs text-zinc-500 mt-0.5 leading-snug">
-              Search 7,811 words (N5–N1), live Jukugo compounds like 徐行, and 526 grammar points with sentences
-            </div>
-            <div className="text-[11px] font-bold text-violet-700 mt-2">
-              Browse Full Dictionary →
-            </div>
-          </div>
-        </button>
-      </div>
-    </div>
-  );
+    );
+  };
 
   const tracingBackLabel =
     tracingReturnTarget?.tab === 'kanji' && tracingReturnTarget.kanji

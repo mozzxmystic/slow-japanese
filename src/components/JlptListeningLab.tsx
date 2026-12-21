@@ -28,6 +28,18 @@ import {
   saveCustomListeningQuestions,
 } from '../utils/listeningImport';
 import { shuffleArray, shuffleListeningQuestion } from '../utils/quizShuffle';
+import {
+  buildListeningSegments,
+  getEffectiveIntroAndClosing,
+  segmentToTtsRequest,
+} from '../utils/listeningSegments';
+import {
+  fetchAndCacheTtsUrl,
+  getCachedTtsUrl,
+  hasMemoryCachedTts,
+  makeTtsCacheKey,
+  preloadQuestionAudio,
+} from '../utils/listeningAudioCache';
 import type { JlptLevel } from '../types/lms';
 
 interface JlptListeningLabProps {
@@ -38,123 +50,7 @@ interface JlptListeningLabProps {
 
 type ListeningFilter = 'mix' | 'picture' | 'dialogue' | 'custom';
 
-interface AudioSegment {
-  kind: 'intro' | 'main' | 'question' | 'choice';
-  label: string;
-  pauseBeforeMs: number;
-  lines: { speaker: 'W' | 'F' | 'M' | 'N'; text: string }[];
-}
 
-function getEffectiveIntroAndClosing(q: ListeningQuestion): {
-  introJa: string;
-  closingJa: string;
-} {
-  const isDialogueLike =
-    q.kind === 'dialogue' &&
-    q.section !== 'sokuji_outou' &&
-    q.section !== 'hatsuwa_hyougen';
-  const hasNarratorStart = q.audioLines[0]?.speaker === 'N';
-  const hasMale = q.audioLines.some((l) => l.speaker === 'M');
-  const hasFemale = q.audioLines.some((l) => l.speaker !== 'M' && l.speaker !== 'N');
-  const rawClosing = (
-    q.questionJa?.trim() ||
-    (isDialogueLike && q.section !== 'gaiyou_rikai' ? q.prompt.trim() : '')
-  );
-
-  let introJa = q.introJa?.trim() || '';
-  if (!introJa && isDialogueLike && !hasNarratorStart && q.audioLines.length > 0) {
-    const whoPrefix =
-      hasMale && hasFemale
-        ? '男の人と女の人が話しています。'
-        : hasMale
-        ? '男の人が話しています。'
-        : '女の人が話しています。';
-    // For gaiyou_rikai (overview), announce the speaker first and ask the question after the audio;
-    // for all other dialogue sections, follow real JLPT flow: intro + question -> dialogue -> repeat question.
-    introJa =
-      q.section === 'gaiyou_rikai' || !rawClosing
-        ? whoPrefix
-        : `${whoPrefix}${rawClosing}`;
-  }
-
-  let closingJa = '';
-  if (q.section === 'sokuji_outou') {
-    closingJa = '';
-  } else if (q.section === 'hatsuwa_hyougen') {
-    const firstJa = q.audioLines[0]?.ja || '';
-    const alreadyAsks = /何と言いますか[。？?]?$/.test(firstJa.trim());
-    closingJa = alreadyAsks ? '' : q.questionJa?.trim() || q.prompt.trim();
-  } else {
-    closingJa = rawClosing;
-  }
-
-  return { introJa, closingJa };
-}
-
-function buildListeningSegments(
-  q: ListeningQuestion,
-  readPrintedChoices: boolean
-): AudioSegment[] {
-  const segments: AudioSegment[] = [];
-  const { introJa, closingJa } = getEffectiveIntroAndClosing(q);
-
-  if (introJa) {
-    segments.push({
-      kind: 'intro',
-      label: 'Playing intro & question...',
-      pauseBeforeMs: 0,
-      lines: [{ speaker: 'N', text: introJa }],
-    });
-  }
-
-  const mainLines = q.audioLines.map((l) => ({ speaker: l.speaker, text: l.ja }));
-  const hasMale = mainLines.some((l) => l.speaker === 'M');
-  const hasFemale = mainLines.some((l) => l.speaker !== 'M' && l.speaker !== 'N');
-  const mainLabel =
-    hasMale && hasFemale
-      ? 'Playing dialogue (Male & Female)...'
-      : hasMale
-      ? 'Playing (Male)...'
-      : mainLines.every((l) => l.speaker === 'N')
-      ? 'Playing situation...'
-      : 'Playing (Female)...';
-
-  if (mainLines.length > 0) {
-    segments.push({
-      kind: 'main',
-      label: mainLabel,
-      pauseBeforeMs: segments.length > 0 ? 1000 : 0,
-      lines: mainLines,
-    });
-  }
-
-  if (closingJa) {
-    segments.push({
-      kind: 'question',
-      label: introJa && q.section !== 'gaiyou_rikai' ? 'Repeating question...' : 'Playing question...',
-      pauseBeforeMs: 2000,
-      lines: [{ speaker: 'N', text: closingJa }],
-    });
-  }
-
-  const spokenChoices =
-    q.audioChoices && q.audioChoices.length > 0
-      ? q.audioChoices
-      : readPrintedChoices && q.textOptions && q.textOptions.length > 0
-      ? q.textOptions
-      : [];
-
-  spokenChoices.forEach((choiceText, ci) => {
-    segments.push({
-      kind: 'choice',
-      label: `Playing option ${ci + 1} / ${spokenChoices.length}...`,
-      pauseBeforeMs: ci === 0 ? (closingJa ? 900 : 1200) : 750,
-      lines: [{ speaker: 'N', text: `${ci + 1}番。${choiceText}` }],
-    });
-  });
-
-  return segments;
-}
 
 export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
   level,
@@ -183,7 +79,6 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const gapTimerRef = useRef<number | null>(null);
-  const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
 
   const allQuestions = [
     ...customQuestions,
@@ -223,12 +118,20 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
 
   useEffect(() => {
     getJapaneseVoice();
-    const cache = blobUrlCacheRef.current;
-    return () => {
-      cache.forEach((url) => URL.revokeObjectURL(url));
-      cache.clear();
-    };
   }, []);
+
+  // Warm the current & next question in the persistent device cache immediately
+  useEffect(() => {
+    if (!session || finished) return;
+    const current = session[idx];
+    const next = session[idx + 1];
+    if (current) {
+      void preloadQuestionAudio(current, readPrintedChoices);
+    }
+    if (next) {
+      void preloadQuestionAudio(next, readPrintedChoices);
+    }
+  }, [session, idx, finished, readPrintedChoices]);
 
   const clearTimers = useCallback(() => {
     if (gapTimerRef.current !== null) {
@@ -279,42 +182,10 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
       endpoint: '/api/tts/line' | '/api/tts/dialogue',
       body: Record<string, unknown>,
       signal: AbortSignal,
-      timeoutMs = 8000
+      timeoutMs = 10000
     ): Promise<string> => {
-      const cacheKey = `${endpoint}:${JSON.stringify(body)}`;
-      const cached = blobUrlCacheRef.current.get(cacheKey);
-      if (cached) return cached;
-
-      const reqController = new AbortController();
-      const onOuterAbort = () => reqController.abort();
-      signal.addEventListener('abort', onOuterAbort, { once: true });
-      const timer = window.setTimeout(() => reqController.abort(), timeoutMs);
-
-      try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: reqController.signal,
-        });
-        if (!res.ok) {
-          let errText = `HTTP ${res.status}`;
-          try {
-            const j = (await res.json()) as { error?: string };
-            if (j?.error) errText = j.error;
-          } catch {
-            // ignore
-          }
-          throw new Error(errText);
-        }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        blobUrlCacheRef.current.set(cacheKey, url);
-        return url;
-      } finally {
-        window.clearTimeout(timer);
-        signal.removeEventListener('abort', onOuterAbort);
-      }
+      const result = await fetchAndCacheTtsUrl(endpoint, body, signal, timeoutMs);
+      return result.url;
     },
     []
   );
@@ -489,24 +360,20 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
               if (!ok) return;
             }
 
-            const isSingle = seg.lines.length === 1;
-            const endpoint: '/api/tts/line' | '/api/tts/dialogue' = isSingle
-              ? '/api/tts/line'
-              : '/api/tts/dialogue';
-            const body: Record<string, unknown> = isSingle
-              ? { speaker: seg.lines[0].speaker, text: seg.lines[0].text }
-              : { lines: seg.lines };
-
+            const { endpoint, body } = segmentToTtsRequest(seg);
             let playedStudio = false;
-            const cacheKey = `${endpoint}:${JSON.stringify(body)}`;
-            const hasLocalCache = blobUrlCacheRef.current.has(cacheKey);
+            const cacheKey = makeTtsCacheKey(endpoint, body);
+            const hasMem = hasMemoryCachedTts(cacheKey);
+            const cachedUrl = hasMem ? null : await getCachedTtsUrl(cacheKey);
+            const hasLocalCache = hasMem || Boolean(cachedUrl);
 
             if (!studioRateLimited || hasLocalCache) {
               try {
                 if (!hasLocalCache) {
                   setSpeakerStatus(`Loading audio (${si + 1}/${segments.length})...`);
                 }
-                const wavUrl = await fetchCachedWavUrl(endpoint, body, controller.signal, 8000);
+                const wavUrl =
+                  cachedUrl || (await fetchCachedWavUrl(endpoint, body, controller.signal, 10000));
                 if (playTokenRef.current !== token) return;
                 setSpeakerStatus(seg.label);
                 await playWavUrl(wavUrl, playbackRate, token);

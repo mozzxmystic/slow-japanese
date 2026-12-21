@@ -1,5 +1,6 @@
 import type {
   CourseItem,
+  JapaneseMorphToken,
   JlptLevel,
   JlptQuestion,
   JmdictEntry,
@@ -94,6 +95,18 @@ export const openSourceApi = {
 
   getStrokeOrder(char: string): Promise<StrokeOrderData> {
     return fetchApiJson<StrokeOrderData>(`/api/opensource/stroke-order/${encodeURIComponent(char)}`);
+  },
+
+  tokenizeJapaneseLines(lines: string[]): Promise<{ tokenized: JapaneseMorphToken[][] }> {
+    return fetchApiJson<{ tokenized: JapaneseMorphToken[][] }>(
+      '/api/opensource/tokenize',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines }),
+      },
+      20000
+    );
   },
 
   getJlptQuestions(

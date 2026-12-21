@@ -4,6 +4,8 @@ import {
   ClipboardCopy,
   Download,
   FileCode2,
+  Loader2,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -57,6 +59,8 @@ export const ListeningJsonUploader: React.FC<ListeningJsonUploaderProps> = ({
   const [notice, setNotice] = useState('');
   const [renameBadge, setRenameBadge] = useState<{ from: string; to: string } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [isAutoFormatting, setIsAutoFormatting] = useState(false);
+  const [levelHint, setLevelHint] = useState<'AUTO' | 'N5' | 'N4' | 'N3' | 'N2' | 'N1'>('AUTO');
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const runImport = (text: string, fileName?: string) => {
@@ -90,6 +94,51 @@ export const ListeningJsonUploader: React.FC<ListeningJsonUploaderProps> = ({
     }
   };
 
+  const runSmartAutoFormat = async (inputText: string, fileName?: string) => {
+    const trimmed = inputText.trim();
+    if (!trimmed) return;
+    setErrors([]);
+    setNotice('');
+    setRenameBadge(null);
+    setIsAutoFormatting(true);
+    try {
+      const res = await fetch('/api/tts/auto-format', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawText: trimmed,
+          levelHint: levelHint === 'AUTO' ? '' : levelHint,
+        }),
+      });
+      const data = (await res.json()) as { questions?: unknown[]; error?: string };
+      if (!res.ok) {
+        setErrors([data?.error || `Auto-format failed (HTTP ${res.status}).`]);
+        setRawText(inputText);
+        return;
+      }
+      const list = Array.isArray(data?.questions) ? data.questions : [];
+      if (list.length === 0) {
+        setErrors(['Auto-formatter could not find any listening questions in that input.']);
+        setRawText(inputText);
+        return;
+      }
+      const formattedJson = JSON.stringify(list, null, 2);
+      const check = parseListeningImport(formattedJson, {
+        existingIds: customQuestions.map((q) => q.id),
+        originalFileName: fileName,
+      });
+      runImport(formattedJson, fileName);
+      if (check.errors.length > 0 || check.questions.length === 0) {
+        setRawText(formattedJson);
+      }
+    } catch {
+      setErrors(['Network error while contacting the auto-formatter. Please try again.']);
+      setRawText(inputText);
+    } finally {
+      setIsAutoFormatting(false);
+    }
+  };
+
   const handleValidateAndImport = () => {
     runImport(rawText, originalFileName);
   };
@@ -101,15 +150,24 @@ export const ListeningJsonUploader: React.FC<ListeningJsonUploaderProps> = ({
     reader.onload = () => {
       const content = String(reader.result || '');
       setOriginalFileName(file.name);
-      // Immediately parse, auto-rename, and save so uploaded files are organized right away
-      runImport(content, file.name);
-      // Keep content visible only if there were validation errors to fix
+      // Fast local parse handles standard JSON, JLPTSuccess, Open-JLPT, BSD, and F:/M: scripts
       const check = parseListeningImport(content, {
         existingIds: customQuestions.map((q) => q.id),
         originalFileName: file.name,
       });
-      if (check.errors.length > 0) {
-        setRawText(content);
+      if (check.questions.length > 0) {
+        runImport(content, file.name);
+        if (check.errors.length > 0) {
+          setRawText(content);
+        }
+        return;
+      }
+      // Unrecognized layout? Keep visible and run Smart Auto-Format automatically
+      setRawText(content);
+      if (content.trim().length > 0 && content.trim().length <= 40000) {
+        void runSmartAutoFormat(content, file.name);
+      } else {
+        setErrors(check.errors);
       }
     };
     reader.readAsText(file, 'utf-8');
@@ -146,7 +204,7 @@ export const ListeningJsonUploader: React.FC<ListeningJsonUploaderProps> = ({
             <span>Listening JSON Importer</span>
           </div>
           <p className="text-xs text-zinc-500">
-            Paste JSON from Gemini (object, array, or markdown code block) or upload a <code className="font-mono">.json</code> file. Saved locally in this browser.
+            Upload or paste any <code className="font-mono">.json</code>/<code className="font-mono">.txt</code>, <code className="font-mono">F:/M:</code> script, JLPTSuccess, Open-JLPT, or raw notes — auto-formatted and renamed locally.
           </p>
         </div>
         <button
@@ -183,15 +241,29 @@ export const ListeningJsonUploader: React.FC<ListeningJsonUploaderProps> = ({
         <button
           type="button"
           onClick={() => fileRef.current?.click()}
-          className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold flex items-center gap-1.5"
+          disabled={isAutoFormatting}
+          className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 disabled:opacity-50 text-zinc-800 text-xs font-semibold flex items-center gap-1.5"
         >
           <Upload className="w-3.5 h-3.5" />
-          <span>Upload .json</span>
+          <span>Upload File</span>
         </button>
+        <select
+          value={levelHint}
+          onChange={(e) => setLevelHint(e.target.value as 'AUTO' | 'N5' | 'N4' | 'N3' | 'N2' | 'N1')}
+          className="px-2.5 py-1.5 rounded-xl bg-zinc-100 text-zinc-800 text-xs font-semibold border border-zinc-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          aria-label="Level hint for auto-formatter"
+        >
+          <option value="AUTO">Level: Auto</option>
+          <option value="N5">Level: N5</option>
+          <option value="N4">Level: N4</option>
+          <option value="N3">Level: N3</option>
+          <option value="N2">Level: N2</option>
+          <option value="N1">Level: N1</option>
+        </select>
         <input
           ref={fileRef}
           type="file"
-          accept=".json,.txt,application/json,text/plain"
+          accept=".json,.txt,.md,application/json,text/plain"
           onChange={handleFileChange}
           className="hidden"
         />
@@ -233,7 +305,7 @@ export const ListeningJsonUploader: React.FC<ListeningJsonUploaderProps> = ({
         </div>
       )}
 
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
           onClick={onClose}
@@ -243,8 +315,21 @@ export const ListeningJsonUploader: React.FC<ListeningJsonUploaderProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => void runSmartAutoFormat(rawText, originalFileName)}
+          disabled={!rawText.trim() || isAutoFormatting}
+          className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-45 text-white text-xs font-bold flex items-center gap-1.5"
+        >
+          {isAutoFormatting ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5 text-[#FFD21E]" />
+          )}
+          <span>{isAutoFormatting ? 'Formatting...' : 'Smart Auto-Format'}</span>
+        </button>
+        <button
+          type="button"
           onClick={handleValidateAndImport}
-          disabled={!rawText.trim()}
+          disabled={!rawText.trim() || isAutoFormatting}
           className="px-5 py-2 rounded-xl bg-[#FFD21E] hover:bg-amber-400 disabled:opacity-45 text-zinc-950 text-xs font-bold"
         >
           Save Questions

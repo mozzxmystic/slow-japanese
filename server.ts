@@ -6,6 +6,7 @@ import multer from 'multer';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import kuromoji from 'kuromoji';
 import { kanaToRomaji, normalizeJapaneseForTts } from './src/utils/japanese.ts';
 
 dotenv.config();
@@ -1016,14 +1017,27 @@ async function startServer() {
           if (requestedLevel !== 'ALL' && requestedLevel !== lv) continue;
           const arr = daily[lv] || [];
           arr.forEach((item, idx) => {
+            const rawOpts: string[] = Array.isArray(item.o) ? item.o.map((x: any) => String(x)) : [];
+            const rawAns = typeof item.a === 'number' ? item.a : 0;
+            const correct = rawOpts[rawAns];
+            const hasMeta = rawOpts.some((opt) =>
+              /すべて|どれも|どちらも|どれでもない|上記|以上|以下|none of the above|all of the above|\bboth\b/i.test(opt)
+            );
+            const shuffledDaily =
+              !hasMeta && rawOpts.length >= 2 && correct !== undefined
+                ? shuffleOptions(
+                    correct,
+                    rawOpts.filter((_, oi) => oi !== rawAns)
+                  )
+                : { options: rawOpts, answerIndex: rawAns };
             results.push({
               id: `daily-${lv}-${idx}`,
               level: lv,
               source: 'daily-bank',
               sectionTitle: 'Daily Practice Bank',
               question: item.q,
-              options: item.o || [],
-              answerIndex: typeof item.a === 'number' ? item.a : 0,
+              options: shuffledDaily.options,
+              answerIndex: shuffledDaily.answerIndex,
             });
           });
         }
@@ -1112,6 +1126,139 @@ async function startServer() {
       res.json({ exams });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to load open exams index' });
+    }
+  });
+
+  // 7c. Morphological Japanese Tokenizer (kuromoji / IPADIC)
+  // Accurately splits accidental 3+ kanji collisions (e.g. "教室食べる" -> "教室" + "食べる",
+  // "教室食べて" -> "教室" + "食べて" [base: "食べる"]) while keeping true jukugo like "図書館" intact.
+  type KuromojiTokenizer = kuromoji.Tokenizer<kuromoji.IpadicFeatures>;
+  let kuromojiPromise: Promise<KuromojiTokenizer> | null = null;
+  const KANJI_RE_SERVER = /[\u4e00-\u9faf\u3400-\u4dbf]/;
+  const KATA_TO_HIRA = (str: string) =>
+    str.replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+
+  function getKuromojiTokenizer(): Promise<KuromojiTokenizer> {
+    if (!kuromojiPromise) {
+      const dicPath = path.resolve(__dirname, 'node_modules', 'kuromoji', 'dict');
+      kuromojiPromise = new Promise((resolve, reject) => {
+        kuromoji.builder({ dicPath }).build((err, tokenizer) => {
+          if (err) {
+            kuromojiPromise = null;
+            reject(err);
+          } else {
+            resolve(tokenizer);
+          }
+        });
+      });
+    }
+    return kuromojiPromise;
+  }
+
+  function mapIpPos(pos: string): 'noun' | 'verb' | 'adj' | 'adverb' | 'particle' | 'aux' | 'other' {
+    if (pos === '名詞') return 'noun';
+    if (pos === '動詞') return 'verb';
+    if (pos === '形容詞') return 'adj';
+    if (pos === '副詞') return 'adverb';
+    if (pos === '助詞') return 'particle';
+    if (pos === '助動詞') return 'aux';
+    return 'other';
+  }
+
+  const ATTACH_CONJ_PARTICLES = new Set(['て', 'で', 'ちゃ', 'じゃ', 'ば']);
+  const ATTACH_AUX_VERBS = new Set([
+    'てる',
+    'てい',
+    'でる',
+    'でい',
+    'ちゃう',
+    'じゃう',
+    'てく',
+    'とく',
+    'どく',
+    'いる',
+    'おく',
+    'しまう',
+    'みる',
+    'ある',
+    'くれる',
+    'あげる',
+    'もらう',
+  ]);
+  const ATTACH_AUX_ADJ = new Set(['ない', 'たい', 'やすい', 'にくい']);
+
+  function tokenizeLineToMorphs(tokenizer: KuromojiTokenizer, line: string) {
+    const raw = tokenizer.tokenize(line);
+    const out: {
+      surface: string;
+      base: string;
+      reading: string;
+      pos: 'noun' | 'verb' | 'adj' | 'adverb' | 'particle' | 'aux' | 'other';
+      isClickable: boolean;
+    }[] = [];
+
+    for (let i = 0; i < raw.length; i++) {
+      const tok = raw[i];
+      let surface = tok.surface_form;
+      const baseRaw = tok.basic_form && tok.basic_form !== '*' ? tok.basic_form : tok.surface_form;
+      let reading = KATA_TO_HIRA(tok.reading || tok.surface_form);
+      const pos = mapIpPos(tok.pos);
+
+      // Merge conjugated verb/adjective endings (e.g. 食べ+て+る -> 食べてる [base: 食べる], 行っ+ちゃっ+た -> 行っちゃった [base: 行く])
+      if (tok.pos === '動詞' || tok.pos === '形容詞') {
+        let j = i + 1;
+        while (j < raw.length) {
+          const next = raw[j];
+          const nextBase = next.basic_form && next.basic_form !== '*' ? next.basic_form : next.surface_form;
+          const isConjParticle =
+            next.pos === '助詞' &&
+            next.pos_detail_1 === '接続助詞' &&
+            ATTACH_CONJ_PARTICLES.has(next.surface_form);
+          const isAux = next.pos === '助動詞';
+          const isBoundVerb =
+            next.pos === '動詞' &&
+            next.pos_detail_1 === '非自立' &&
+            !KANJI_RE_SERVER.test(next.surface_form) &&
+            ATTACH_AUX_VERBS.has(nextBase);
+          const isBoundAdj =
+            next.pos === '形容詞' &&
+            next.pos_detail_1 === '非自立' &&
+            !KANJI_RE_SERVER.test(next.surface_form) &&
+            ATTACH_AUX_ADJ.has(nextBase);
+
+          if (isConjParticle || isAux || isBoundVerb || isBoundAdj) {
+            surface += next.surface_form;
+            reading += KATA_TO_HIRA(next.reading || next.surface_form);
+            j++;
+          } else {
+            break;
+          }
+        }
+        i = j - 1;
+      }
+
+      out.push({
+        surface,
+        base: baseRaw,
+        reading,
+        pos,
+        isClickable: KANJI_RE_SERVER.test(surface),
+      });
+    }
+    return out;
+  }
+
+  app.post('/api/opensource/tokenize', async (req, res) => {
+    try {
+      const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+      const lines: string[] = rawLines
+        .slice(0, 300)
+        .map((l: unknown) => String(l ?? '').slice(0, 400));
+      const tokenizer = await getKuromojiTokenizer();
+      const tokenized = lines.map((line) => (line.trim() ? tokenizeLineToMorphs(tokenizer, line) : []));
+      res.json({ tokenized });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to tokenize Japanese text' });
     }
   });
 
@@ -2115,6 +2262,7 @@ async function startServer() {
     fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
   }
   const ttsInFlight = new Map<string, Promise<Buffer>>();
+  let ttsQuotaCooldownUntil = 0;
 
   type TtsSpeaker = 'M' | 'F' | 'W' | 'N';
   interface TtsLineInput {
@@ -2135,6 +2283,9 @@ async function startServer() {
     if (fs.existsSync(filePath)) {
       return fs.promises.readFile(filePath);
     }
+    if (Date.now() < ttsQuotaCooldownUntil) {
+      throw new Error('429 RESOURCE_EXHAUSTED: TTS quota cooldown active; using browser speech fallback.');
+    }
     const existing = ttsInFlight.get(cacheKey);
     if (existing) return existing;
 
@@ -2143,6 +2294,12 @@ async function startServer() {
         const wav = await producer();
         await fs.promises.writeFile(filePath, wav);
         return wav;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/429|resource_exhausted|quota|rate limit/i.test(msg)) {
+          ttsQuotaCooldownUntil = Date.now() + 45_000;
+        }
+        throw err;
       } finally {
         ttsInFlight.delete(cacheKey);
       }
@@ -2297,6 +2454,65 @@ async function startServer() {
       res.send(wav);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Dialogue TTS generation failed';
+      const isQuota = /429|resource_exhausted|quota|rate limit/i.test(msg);
+      res.status(isQuota ? 429 : 502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/tts/auto-format', async (req, res) => {
+    try {
+      const rawText = String(req.body?.rawText || '').trim();
+      const hintLevel = String(req.body?.levelHint || '').toUpperCase();
+      if (!rawText) {
+        res.status(400).json({ error: 'Please paste or upload some text or JSON first.' });
+        return;
+      }
+      if (rawText.length > 40000) {
+        res.status(400).json({ error: 'Input is too large (max 40,000 characters per batch).' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: [
+          'You convert raw, messy, or differently structured JLPT listening (Choukai) questions into a strict JSON array ready for an LMS.',
+          'Output ONLY a valid JSON array (no prose, no markdown fences).',
+          'Do NOT invent fake answers if an answer is clearly stated; preserve original Japanese text accurately.',
+          'Official section keys: N5/N4 use mondai 1 "kadai_rikai", 2 "pointo_rikai", 3 "hatsuwa_hyougen", 4 "sokuji_outou".',
+          'N3 uses mondai 1 "kadai_rikai", 2 "pointo_rikai", 3 "gaiyou_rikai", 4 "hatsuwa_hyougen", 5 "sokuji_outou".',
+          'N2/N1 use mondai 1 "kadai_rikai", 2 "pointo_rikai", 3 "gaiyou_rikai", 4 "sokuji_outou", 5 "tougou_rikai".',
+          'Each object must have: id, level ("N5"|"N4"|"N3"|"N2"|"N1"), mondai (1..5), section, lines ([{speaker:"F"|"M"|"N", ja, en}]), question_ja (optional for sokuji_outou), either options (array of strings OR [{id,label,svg}]) with answerIndex/answer_id OR audio_options (array of 3-4 strings for audio-only choices) with answerIndex, and explanation_id (short Indonesian or English explanation).',
+        ].join(' '),
+        input: `${hintLevel && ['N5', 'N4', 'N3', 'N2', 'N1'].includes(hintLevel) ? `Level hint: ${hintLevel}\n\n` : ''}Convert the following into the exact JLPT listening JSON array format:\n\n${rawText}`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+        generation_config: {
+          thinking_level: 'low',
+        },
+        store: false,
+      });
+
+      const outText = interaction.output_text?.trim() || '[]';
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(outText);
+      } catch {
+        res.status(502).json({ error: 'Auto-formatter returned invalid JSON. Try a smaller batch.' });
+        return;
+      }
+      const list = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { questions?: unknown[] }).questions)
+        ? (parsed as { questions: unknown[] }).questions
+        : parsed && typeof parsed === 'object'
+        ? [parsed]
+        : [];
+      res.json({ questions: list });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Auto-format failed';
       const isQuota = /429|resource_exhausted|quota|rate limit/i.test(msg);
       res.status(isQuota ? 429 : 502).json({ error: msg });
     }

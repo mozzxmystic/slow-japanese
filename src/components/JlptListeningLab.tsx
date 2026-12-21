@@ -15,6 +15,9 @@ import {
   type ChoukaiSectionType,
   type ListeningQuestion,
 } from '../data/jlptListeningBank';
+import { LISTENING_N3_BANK } from '../data/jlptListeningN3';
+import { LISTENING_N2_BANK } from '../data/jlptListeningN2';
+import { LISTENING_N1_BANK } from '../data/jlptListeningN1';
 import { ListeningPictureArt, PICTURE_LABELS } from './ListeningPictureArt';
 import { ListeningJsonUploader } from './ListeningJsonUploader';
 import {
@@ -24,6 +27,7 @@ import {
   sanitizeSvgDataUrl,
   saveCustomListeningQuestions,
 } from '../utils/listeningImport';
+import { shuffleArray, shuffleListeningQuestion } from '../utils/quizShuffle';
 import type { JlptLevel } from '../types/lms';
 
 interface JlptListeningLabProps {
@@ -34,6 +38,124 @@ interface JlptListeningLabProps {
 
 type ListeningFilter = 'mix' | 'picture' | 'dialogue' | 'custom';
 
+interface AudioSegment {
+  kind: 'intro' | 'main' | 'question' | 'choice';
+  label: string;
+  pauseBeforeMs: number;
+  lines: { speaker: 'W' | 'F' | 'M' | 'N'; text: string }[];
+}
+
+function getEffectiveIntroAndClosing(q: ListeningQuestion): {
+  introJa: string;
+  closingJa: string;
+} {
+  const isDialogueLike =
+    q.kind === 'dialogue' &&
+    q.section !== 'sokuji_outou' &&
+    q.section !== 'hatsuwa_hyougen';
+  const hasNarratorStart = q.audioLines[0]?.speaker === 'N';
+  const hasMale = q.audioLines.some((l) => l.speaker === 'M');
+  const hasFemale = q.audioLines.some((l) => l.speaker !== 'M' && l.speaker !== 'N');
+  const rawClosing = (
+    q.questionJa?.trim() ||
+    (isDialogueLike && q.section !== 'gaiyou_rikai' ? q.prompt.trim() : '')
+  );
+
+  let introJa = q.introJa?.trim() || '';
+  if (!introJa && isDialogueLike && !hasNarratorStart && q.audioLines.length > 0) {
+    const whoPrefix =
+      hasMale && hasFemale
+        ? '男の人と女の人が話しています。'
+        : hasMale
+        ? '男の人が話しています。'
+        : '女の人が話しています。';
+    // For gaiyou_rikai (overview), announce the speaker first and ask the question after the audio;
+    // for all other dialogue sections, follow real JLPT flow: intro + question -> dialogue -> repeat question.
+    introJa =
+      q.section === 'gaiyou_rikai' || !rawClosing
+        ? whoPrefix
+        : `${whoPrefix}${rawClosing}`;
+  }
+
+  let closingJa = '';
+  if (q.section === 'sokuji_outou') {
+    closingJa = '';
+  } else if (q.section === 'hatsuwa_hyougen') {
+    const firstJa = q.audioLines[0]?.ja || '';
+    const alreadyAsks = /何と言いますか[。？?]?$/.test(firstJa.trim());
+    closingJa = alreadyAsks ? '' : q.questionJa?.trim() || q.prompt.trim();
+  } else {
+    closingJa = rawClosing;
+  }
+
+  return { introJa, closingJa };
+}
+
+function buildListeningSegments(
+  q: ListeningQuestion,
+  readPrintedChoices: boolean
+): AudioSegment[] {
+  const segments: AudioSegment[] = [];
+  const { introJa, closingJa } = getEffectiveIntroAndClosing(q);
+
+  if (introJa) {
+    segments.push({
+      kind: 'intro',
+      label: 'Playing intro & question...',
+      pauseBeforeMs: 0,
+      lines: [{ speaker: 'N', text: introJa }],
+    });
+  }
+
+  const mainLines = q.audioLines.map((l) => ({ speaker: l.speaker, text: l.ja }));
+  const hasMale = mainLines.some((l) => l.speaker === 'M');
+  const hasFemale = mainLines.some((l) => l.speaker !== 'M' && l.speaker !== 'N');
+  const mainLabel =
+    hasMale && hasFemale
+      ? 'Playing dialogue (Male & Female)...'
+      : hasMale
+      ? 'Playing (Male)...'
+      : mainLines.every((l) => l.speaker === 'N')
+      ? 'Playing situation...'
+      : 'Playing (Female)...';
+
+  if (mainLines.length > 0) {
+    segments.push({
+      kind: 'main',
+      label: mainLabel,
+      pauseBeforeMs: segments.length > 0 ? 1000 : 0,
+      lines: mainLines,
+    });
+  }
+
+  if (closingJa) {
+    segments.push({
+      kind: 'question',
+      label: introJa && q.section !== 'gaiyou_rikai' ? 'Repeating question...' : 'Playing question...',
+      pauseBeforeMs: 2000,
+      lines: [{ speaker: 'N', text: closingJa }],
+    });
+  }
+
+  const spokenChoices =
+    q.audioChoices && q.audioChoices.length > 0
+      ? q.audioChoices
+      : readPrintedChoices && q.textOptions && q.textOptions.length > 0
+      ? q.textOptions
+      : [];
+
+  spokenChoices.forEach((choiceText, ci) => {
+    segments.push({
+      kind: 'choice',
+      label: `Playing option ${ci + 1} / ${spokenChoices.length}...`,
+      pauseBeforeMs: ci === 0 ? (closingJa ? 900 : 1200) : 750,
+      lines: [{ speaker: 'N', text: `${ci + 1}番。${choiceText}` }],
+    });
+  });
+
+  return segments;
+}
+
 export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
   level,
   onRecordQuizResult,
@@ -42,7 +164,8 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
   const [format, setFormat] = useState<ListeningFilter>('mix');
   const [sectionFilter, setSectionFilter] = useState<ChoukaiSectionType | 'ALL'>('ALL');
   const [examOnePlay, setExamOnePlay] = useState(false);
-  const [count, setCount] = useState<5 | 10 | 15>(10);
+  const [readPrintedChoices, setReadPrintedChoices] = useState(false);
+  const [count, setCount] = useState<5 | 10 | 15 | 25>(10);
   const [showUploader, setShowUploader] = useState(false);
   const [customQuestions, setCustomQuestions] = useState<ListeningQuestion[]>(() =>
     loadCustomListeningQuestions()
@@ -62,7 +185,13 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
   const gapTimerRef = useRef<number | null>(null);
   const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
 
-  const allQuestions = [...customQuestions, ...LISTENING_BANK];
+  const allQuestions = [
+    ...customQuestions,
+    ...LISTENING_BANK,
+    ...LISTENING_N3_BANK,
+    ...LISTENING_N2_BANK,
+    ...LISTENING_N1_BANK,
+  ];
 
   const handleImportCustom = useCallback((incoming: ListeningQuestion[]) => {
     setCustomQuestions((prev) => {
@@ -149,32 +278,43 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
     async (
       endpoint: '/api/tts/line' | '/api/tts/dialogue',
       body: Record<string, unknown>,
-      signal: AbortSignal
+      signal: AbortSignal,
+      timeoutMs = 8000
     ): Promise<string> => {
       const cacheKey = `${endpoint}:${JSON.stringify(body)}`;
       const cached = blobUrlCacheRef.current.get(cacheKey);
       if (cached) return cached;
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal,
-      });
-      if (!res.ok) {
-        let errText = `HTTP ${res.status}`;
-        try {
-          const j = (await res.json()) as { error?: string };
-          if (j?.error) errText = j.error;
-        } catch {
-          // ignore
+      const reqController = new AbortController();
+      const onOuterAbort = () => reqController.abort();
+      signal.addEventListener('abort', onOuterAbort, { once: true });
+      const timer = window.setTimeout(() => reqController.abort(), timeoutMs);
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: reqController.signal,
+        });
+        if (!res.ok) {
+          let errText = `HTTP ${res.status}`;
+          try {
+            const j = (await res.json()) as { error?: string };
+            if (j?.error) errText = j.error;
+          } catch {
+            // ignore
+          }
+          throw new Error(errText);
         }
-        throw new Error(errText);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        blobUrlCacheRef.current.set(cacheKey, url);
+        return url;
+      } finally {
+        window.clearTimeout(timer);
+        signal.removeEventListener('abort', onOuterAbort);
       }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      blobUrlCacheRef.current.set(cacheKey, url);
-      return url;
     },
     []
   );
@@ -285,55 +425,36 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
     []
   );
 
-  const playQuestionAudioBrowserFallback = useCallback(
-    (q: ListeningQuestion, rate: number, token: number) => {
-      const queue: { speaker: 'W' | 'F' | 'M' | 'N'; text: string; status: string }[] = q.audioLines.map(
-        (line) => ({
-          speaker: line.speaker,
-          text: line.ja,
-          status:
-            line.speaker === 'M'
-              ? 'Playing (Male · fallback)...'
-              : line.speaker === 'N'
-              ? 'Playing question...'
-              : 'Playing (Female · fallback)...',
-        })
-      );
-      if (q.kind === 'dialogue') {
-        const closingQ = q.questionJa || q.prompt;
-        if (closingQ) {
-          queue.push({ speaker: 'N', text: closingQ, status: 'Playing question...' });
-        }
-      }
-      let cursor = 0;
-      const speakNext = () => {
-        if (playTokenRef.current !== token) return;
-        if (cursor >= queue.length) {
-          activeUtteranceRef.current = null;
-          setIsSpeaking(false);
-          setSpeakerStatus('Finished — pick your answer.');
+  const speakBrowserFallbackAsync = useCallback(
+    (
+      text: string,
+      speaker: 'W' | 'F' | 'M' | 'N',
+      rate: number,
+      token: number,
+      statusLabel?: string
+    ): Promise<void> => {
+      return new Promise((resolve) => {
+        if (playTokenRef.current !== token) {
+          resolve();
           return;
         }
-        const item = queue[cursor++];
-        speakBrowserFallback(
-          item.text,
-          item.speaker,
-          rate,
-          token,
-          true,
-          () => {
-            if (playTokenRef.current !== token) return;
-            gapTimerRef.current = window.setTimeout(() => {
-              gapTimerRef.current = null;
-              speakNext();
-            }, 260);
-          },
-          item.status
-        );
-      };
-      speakNext();
+        speakBrowserFallback(text, speaker, rate, token, true, resolve, statusLabel);
+      });
     },
     [speakBrowserFallback]
+  );
+
+  const waitPause = useCallback(
+    (ms: number, token: number): Promise<boolean> => {
+      if (ms <= 0 || playTokenRef.current !== token) return Promise.resolve(playTokenRef.current === token);
+      return new Promise((resolve) => {
+        gapTimerRef.current = window.setTimeout(() => {
+          gapTimerRef.current = null;
+          resolve(playTokenRef.current === token);
+        }, ms);
+      });
+    },
+    []
   );
 
   const playQuestionAudio = useCallback(
@@ -344,107 +465,106 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
       abortRef.current = controller;
 
       const playbackRate = rate < 0.85 ? 0.72 : 1.0;
+      const fallbackRate = playbackRate === 0.72 ? 0.72 : 0.94;
+      const segments = buildListeningSegments(q, readPrintedChoices);
+
+      if (segments.length === 0) return;
       setIsSpeaking(true);
       setSpeakerStatus('Loading studio voice...');
 
-      const linesPayload = q.audioLines.map((l) => ({ speaker: l.speaker, text: l.ja }));
-      const closingQ =
-        q.kind === 'dialogue' || q.section === 'kadai_rikai' || q.section === 'hatsuwa_hyougen'
-          ? (q.questionJa || '').trim()
-          : '';
-      const audioChoiceLines = (q.audioChoices || []).map(
-        (choice, ci) => `${ci + 1}番。${choice}`
-      );
-
-      const isSingleLine = linesPayload.length === 1;
-      const mainPromise = isSingleLine
-        ? fetchCachedWavUrl(
-            '/api/tts/line',
-            { speaker: linesPayload[0].speaker, text: linesPayload[0].text },
-            controller.signal
-          )
-        : fetchCachedWavUrl('/api/tts/dialogue', { lines: linesPayload }, controller.signal);
-
-      const qPromise = closingQ
-        ? fetchCachedWavUrl('/api/tts/line', { speaker: 'N', text: closingQ }, controller.signal)
-        : Promise.resolve<string | null>(null);
-
-      const choicesPromise =
-        audioChoiceLines.length > 0
-          ? Promise.all(
-              audioChoiceLines.map((text) =>
-                fetchCachedWavUrl('/api/tts/line', { speaker: 'N', text }, controller.signal)
-              )
-            )
-          : Promise.resolve<string[]>([]);
-
       void (async () => {
+        let studioRateLimited = false;
         try {
-          const [mainUrl, qUrl, choiceUrls] = await Promise.all([
-            mainPromise,
-            qPromise,
-            choicesPromise,
-          ]);
-          if (playTokenRef.current !== token) return;
-
-          const hasMale = linesPayload.some((l) => l.speaker === 'M');
-          const hasFemale = linesPayload.some((l) => l.speaker !== 'M');
-          setSpeakerStatus(
-            hasMale && hasFemale
-              ? 'Playing dialogue (Male & Female)...'
-              : hasMale
-              ? 'Playing (Male)...'
-              : 'Playing (Female)...'
-          );
-
-          await playWavUrl(mainUrl, playbackRate, token);
-          if (playTokenRef.current !== token) return;
-
-          if (qUrl) {
-            await new Promise<void>((resolve) => {
-              gapTimerRef.current = window.setTimeout(() => {
-                gapTimerRef.current = null;
-                resolve();
-              }, 650);
-            });
+          for (let si = 0; si < segments.length; si++) {
             if (playTokenRef.current !== token) return;
-            setSpeakerStatus('Playing question...');
-            await playWavUrl(qUrl, playbackRate, token);
-            if (playTokenRef.current !== token) return;
+            const seg = segments[si];
+
+            if (seg.pauseBeforeMs > 0) {
+              if (seg.kind === 'question') {
+                setSpeakerStatus('Pause (2s) before question...');
+              } else if (seg.kind === 'main') {
+                setSpeakerStatus('Pause before dialogue...');
+              }
+              const ok = await waitPause(seg.pauseBeforeMs, token);
+              if (!ok) return;
+            }
+
+            const isSingle = seg.lines.length === 1;
+            const endpoint: '/api/tts/line' | '/api/tts/dialogue' = isSingle
+              ? '/api/tts/line'
+              : '/api/tts/dialogue';
+            const body: Record<string, unknown> = isSingle
+              ? { speaker: seg.lines[0].speaker, text: seg.lines[0].text }
+              : { lines: seg.lines };
+
+            let playedStudio = false;
+            const cacheKey = `${endpoint}:${JSON.stringify(body)}`;
+            const hasLocalCache = blobUrlCacheRef.current.has(cacheKey);
+
+            if (!studioRateLimited || hasLocalCache) {
+              try {
+                if (!hasLocalCache) {
+                  setSpeakerStatus(`Loading audio (${si + 1}/${segments.length})...`);
+                }
+                const wavUrl = await fetchCachedWavUrl(endpoint, body, controller.signal, 8000);
+                if (playTokenRef.current !== token) return;
+                setSpeakerStatus(seg.label);
+                await playWavUrl(wavUrl, playbackRate, token);
+                playedStudio = true;
+              } catch (err) {
+                if (playTokenRef.current !== token || controller.signal.aborted) return;
+                if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                  setIsSpeaking(false);
+                  setSpeakerStatus('Tap Play Audio to start playback.');
+                  return;
+                }
+                const msg = err instanceof Error ? err.message : '';
+                if (/429|resource_exhausted|quota|rate limit|abort/i.test(msg)) {
+                  studioRateLimited = true;
+                }
+              }
+            }
+
+            if (!playedStudio) {
+              for (let li = 0; li < seg.lines.length; li++) {
+                if (playTokenRef.current !== token) return;
+                const line = seg.lines[li];
+                const fbLabel =
+                  seg.kind === 'choice'
+                    ? `${seg.label} (voice)`
+                    : seg.kind === 'intro' || seg.kind === 'question'
+                    ? `${seg.label} (voice)`
+                    : line.speaker === 'M'
+                    ? 'Playing (Male · fallback)...'
+                    : line.speaker === 'N'
+                    ? 'Playing situation...'
+                    : 'Playing (Female · fallback)...';
+                await speakBrowserFallbackAsync(line.text, line.speaker, fallbackRate, token, fbLabel);
+                if (li + 1 < seg.lines.length) {
+                  const ok = await waitPause(260, token);
+                  if (!ok) return;
+                }
+              }
+            }
           }
 
-          for (let ci = 0; ci < choiceUrls.length; ci++) {
-            await new Promise<void>((resolve) => {
-              gapTimerRef.current = window.setTimeout(() => {
-                gapTimerRef.current = null;
-                resolve();
-              }, 500);
-            });
-            if (playTokenRef.current !== token) return;
-            setSpeakerStatus(`Playing option ${ci + 1} / ${choiceUrls.length}...`);
-            await playWavUrl(choiceUrls[ci], playbackRate, token);
-            if (playTokenRef.current !== token) return;
-          }
-
+          if (playTokenRef.current !== token) return;
           setPlayedOnceIds((prev) => ({ ...prev, [q.id]: true }));
           setIsSpeaking(false);
           setSpeakerStatus('Finished — pick your answer.');
-        } catch (err) {
-          if (playTokenRef.current !== token || controller.signal.aborted) return;
-          // Autoplay block vs server error
-          if (err instanceof DOMException && err.name === 'NotAllowedError') {
-            setIsSpeaking(false);
-            setSpeakerStatus('Tap Play Audio to start playback.');
-            return;
-          }
-          // Graceful fallback to browser speechSynthesis
-          playQuestionAudioBrowserFallback(q, playbackRate === 0.72 ? 0.72 : 0.94, token);
         } finally {
           if (abortRef.current === controller) abortRef.current = null;
         }
       })();
     },
-    [fetchCachedWavUrl, playQuestionAudioBrowserFallback, playWavUrl, stopAudio]
+    [
+      fetchCachedWavUrl,
+      playWavUrl,
+      readPrintedChoices,
+      speakBrowserFallbackAsync,
+      stopAudio,
+      waitPause,
+    ]
   );
 
   const playSingleLine = useCallback(
@@ -519,7 +639,9 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
       filtered.length > 0
         ? filtered
         : allQuestions.filter((q) => (format === 'custom' ? Boolean(q.isCustom) : true));
-    const shuffled = [...fallbackPool].sort(() => Math.random() - 0.5).slice(0, count);
+    const shuffled = shuffleArray(fallbackPool)
+      .slice(0, count)
+      .map(shuffleListeningQuestion);
     if (shuffled.length === 0) return;
     setPlayedOnceIds({});
     setSession(shuffled);
@@ -620,6 +742,7 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
     const situationUrl = q.situationSvg ? sanitizeSvgDataUrl(q.situationSvg) : null;
     const isPlayLocked = (examOnePlay || Boolean(q.singlePlayOnly)) && Boolean(playedOnceIds[q.id]) && chosen === null;
     const sectionInfo = q.section ? SECTION_LABELS[q.section] : null;
+    const { introJa: transcriptIntroJa, closingJa: transcriptClosingJa } = getEffectiveIntroAndClosing(q);
 
     return (
       <div className="max-w-2xl mx-auto bg-white rounded-3xl p-4 sm:p-6 border border-zinc-200 space-y-4">
@@ -831,6 +954,23 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
               Transcript
             </div>
             <div className="space-y-2">
+              {transcriptIntroJa && (
+                <div className="flex items-start justify-between gap-2 text-xs pb-1.5 border-b border-amber-200/60">
+                  <div className="jp-font font-semibold text-zinc-700 min-w-0">
+                    <span className="inline-block w-6 text-amber-700 font-mono">問:</span>
+                    {transcriptIntroJa}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => playSingleLine(transcriptIntroJa, 'N')}
+                    className="p-1.5 rounded-lg bg-white border border-amber-200 hover:bg-[#FFD21E] text-zinc-700 shrink-0 transition-colors"
+                    title="Replay intro"
+                    aria-label="Replay intro"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               {q.audioLines.map((line, li) => (
                 <div key={li} className="flex items-start justify-between gap-2 text-xs">
                   <div className="space-y-0.5 min-w-0">
@@ -853,17 +993,34 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
                   </button>
                 </div>
               ))}
+              {transcriptClosingJa && (
+                <div className="flex items-start justify-between gap-2 text-xs pt-1.5 border-t border-amber-200/60">
+                  <div className="jp-font font-bold text-zinc-900 min-w-0">
+                    <span className="inline-block w-6 text-amber-700 font-mono">問:</span>
+                    {transcriptClosingJa}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => playSingleLine(transcriptClosingJa, 'N')}
+                    className="p-1.5 rounded-lg bg-white border border-amber-200 hover:bg-[#FFD21E] text-zinc-700 shrink-0 transition-colors"
+                    title="Replay question"
+                    aria-label="Replay question"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               {hasAudioChoices && q.audioChoices && (
                 <div className="pt-1.5 border-t border-amber-200/70 space-y-1">
                   <div className="text-[10px] font-bold text-amber-800">Audio Options</div>
                   {q.audioChoices.map((choiceText, ci) => (
                     <div key={ci} className="flex items-center justify-between gap-2 text-xs">
                       <span className={`jp-font ${ci === q.answerIndex ? 'font-bold text-emerald-800' : 'text-zinc-700'}`}>
-                        {ci + 1}. {choiceText}
+                        {ci + 1}番. {choiceText}
                       </span>
                       <button
                         type="button"
-                        onClick={() => playSingleLine(choiceText, 'N')}
+                        onClick={() => playSingleLine(`${ci + 1}番。${choiceText}`, 'N')}
                         className="p-1 rounded-lg bg-white border border-amber-200 hover:bg-[#FFD21E] text-zinc-700 shrink-0"
                         aria-label={`Replay option ${ci + 1}`}
                       >
@@ -925,7 +1082,7 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
             {level === 'ALL' ? 'Mixed N5–N1 Choukai' : `JLPT ${level} Choukai`}
           </h2>
           <p className="text-xs text-zinc-300">
-            Studio Japanese voices (Charon male, Kore female) across all official Choukai formats—plus your own uploaded JSON bank.
+            Studio Japanese voices (Charon male, Kore female) · {allQuestions.length} questions across N5–N1 Choukai formats plus your custom bank.
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -951,7 +1108,7 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
               </button>
             ))}
             <span className="text-zinc-600 px-0.5">·</span>
-            {([5, 10, 15] as const).map((cnt) => (
+            {([5, 10, 15, 25] as const).map((cnt) => (
               <button
                 key={cnt}
                 type="button"
@@ -975,6 +1132,18 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
               }`}
             >
               {examOnePlay ? '1x Exam Mode' : 'Replay Allowed'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setReadPrintedChoices((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                readPrintedChoices
+                  ? 'bg-amber-500/25 text-[#FFD21E] ring-1 ring-[#FFD21E]/60'
+                  : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+              }`}
+              title="Also read printed text options 1–4 aloud after the question"
+            >
+              {readPrintedChoices ? 'Read Choices 1–4: On' : 'Read Choices 1–4'}
             </button>
           </div>
 

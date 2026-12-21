@@ -216,6 +216,14 @@ export interface TheatreTranscriptResponse {
   cues: TheatreCue[];
 }
 
+export interface JapaneseMorphToken {
+  surface: string;
+  base: string;
+  reading: string;
+  pos: 'noun' | 'verb' | 'adj' | 'adverb' | 'particle' | 'aux' | 'other';
+  isClickable: boolean;
+}
+
 
 
 

@@ -7,186 +7,106 @@ interface SplashScreenProps {
   isEmbeddedPreview?: boolean;
 }
 
-const GARGANTA_COLUMNS = [
-  { delay: 130, duration: 360, line: true },
-  { delay: 55, duration: 320, line: false },
-  { delay: 165, duration: 380, line: true },
-  { delay: 25, duration: 300, line: false },
-  { delay: 85, duration: 340, line: true },
-  { delay: 0, duration: 280, line: false },
-  { delay: 40, duration: 310, line: true },
-  { delay: 15, duration: 290, line: false },
-  { delay: 105, duration: 350, line: true },
-  { delay: 45, duration: 315, line: false },
-  { delay: 150, duration: 370, line: true },
-  { delay: 75, duration: 330, line: false },
-];
-
 const YellowFlashSplash: React.FC<{
   onFinish: () => void;
   isEmbeddedPreview: boolean;
 }> = ({ onFinish, isEmbeddedPreview }) => {
-  const [phase, setPhase] = useState<'closed' | 'open' | 'ceroCharge' | 'ceroBlast' | 'done'>(
-    'closed'
-  );
+  const [phase, setPhase] = useState<'play' | 'pulse' | 'exit' | 'done'>('play');
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
 
   useEffect(() => {
-    // 1. Rip open the Bleach Garganta gate & trigger the heroic bolt arrival
-    const tOpen = window.setTimeout(() => setPhase('open'), 60);
-    // 2. Charge White Cero directly on the lightning bolt at 1.85s
-    const tCharge = window.setTimeout(() => setPhase('ceroCharge'), 1850);
-    // 3. Fire blinding White Cero beam from the bolt at 2.15s
-    const tBlast = window.setTimeout(() => setPhase('ceroBlast'), 2150);
-    // 4. Unmount into main app at 2.75s
+    // 1. Soft, eye-friendly pulse directly on the bolt icon after 1.5x slower bolt + wordmark settle
+    const tPulse = window.setTimeout(() => setPhase('pulse'), 2350);
+    // 2. Clean fade-out into the main app (no harsh elongated white flash)
+    const tExit = window.setTimeout(() => setPhase('exit'), 2800);
+    // 3. Unmount cleanly
     const tDone = window.setTimeout(() => {
       setPhase('done');
       onFinishRef.current();
-    }, 2750);
+    }, 3250);
 
     return () => {
-      window.clearTimeout(tOpen);
-      window.clearTimeout(tCharge);
-      window.clearTimeout(tBlast);
+      window.clearTimeout(tPulse);
+      window.clearTimeout(tExit);
       window.clearTimeout(tDone);
     };
   }, []);
 
   if (phase === 'done') return null;
 
-  const isGateOpen = phase !== 'closed';
-  const isFiringCero = phase === 'ceroBlast';
+  const isPulsing = phase === 'pulse';
+  const isExiting = phase === 'exit';
 
   return (
     <div
       className={`${
         isEmbeddedPreview ? 'absolute' : 'fixed'
-      } inset-0 z-50 flex items-center justify-center bg-[#FFD21E] overflow-hidden select-none`}
+      } inset-0 z-50 flex items-center justify-center bg-[#FFD21E] overflow-hidden select-none transition-opacity duration-500 ease-out ${
+        isExiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
     >
       {/* Centered Logo + Slogan Lockup */}
-      <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 scale-[0.88] origin-center">
+      <div
+        className={`relative z-10 flex flex-col items-center justify-center text-center px-6 scale-[0.88] origin-center transition-transform duration-500 ease-out ${
+          isExiting ? 'scale-[0.94]' : 'scale-[0.88]'
+        }`}
+      >
         <div className="flex items-center justify-center gap-1.5">
-          {/* Lightning Bolt Container (Anchors Heroic Trail + Cero Blast directly on the bolt) */}
+          {/* Lightning Bolt Container: starts still at center, then glides/widens leftward */}
           <div className="relative w-12 h-20 shrink-0 flex items-center justify-center">
-            {/* Static Bolt + Afterimage Trails fade out as Cero blasts so the beam stays pure white */}
-            <div
-              className={`absolute inset-0 transition-all duration-300 ease-out ${
-                isFiringCero ? 'opacity-0 scale-[1.06] blur-[3px]' : 'opacity-100'
-              }`}
+            {/* Soft afterimage trails only as bolt glides left */}
+            <svg
+              className="absolute inset-0 w-12 h-20 anim-bolt-shadow-2 pointer-events-none"
+              viewBox="0 0 60 100"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
             >
-              {/* Afterimage Trail 2 */}
-              <svg
-                className="absolute inset-0 w-12 h-20 anim-bolt-shadow-2 pointer-events-none"
-                viewBox="0 0 60 100"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
-              </svg>
-              {/* Afterimage Trail 1 */}
-              <svg
-                className="absolute inset-0 w-12 h-20 anim-bolt-shadow-1 pointer-events-none"
-                viewBox="0 0 60 100"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
-              </svg>
-              {/* Main White Lightning Bolt */}
-              <svg
-                className="relative w-12 h-20 anim-bolt-hero"
-                viewBox="0 0 60 100"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
-              </svg>
-            </div>
+              <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
+            </svg>
+            <svg
+              className="absolute inset-0 w-12 h-20 anim-bolt-shadow-1 pointer-events-none"
+              viewBox="0 0 60 100"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
+            </svg>
+            {/* Main White Lightning Bolt */}
+            <svg
+              className="relative w-12 h-20 anim-bolt-hero"
+              viewBox="0 0 60 100"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path d="M44 2L6 54H31L18 98L56 44H31L44 2Z" fill="#FFFFFF" />
+            </svg>
 
-            {/* White Cero Charging Orb directly on the Lightning Bolt */}
-            {phase === 'ceroCharge' && (
-              <div className="absolute left-1/2 top-1/2 z-30 w-11 h-11 rounded-full bg-white pointer-events-none cero-orb shadow-[0_0_24px_12px_rgba(255,255,255,1),0_0_55px_25px_rgba(255,255,255,0.85)]" />
-            )}
-
-            {/* White Cero Beam firing right from the Lightning Bolt across the screen */}
-            {isFiringCero && (
-              <div className="absolute left-1/2 top-1/2 z-30 w-[140vw] h-16 bg-white pointer-events-none origin-left cero-beam shadow-[0_0_40px_20px_rgba(255,255,255,1),0_0_95px_45px_rgba(255,255,255,0.9)]" />
+            {/* Subtle soft glow confined to the bolt icon (no elongated blinding flash) */}
+            {isPulsing && (
+              <div className="absolute left-1/2 top-1/2 z-30 w-14 h-14 rounded-full bg-white/75 pointer-events-none bolt-soft-pulse blur-[6px]" />
             )}
           </div>
 
-          {/* Wordmark whipping in at lightning speed right after bolt reaches left */}
-          <div
-            className={`flex flex-col items-start text-left font-montserrat-logo text-[#141414] text-[40px] sm:text-[44px] tracking-[-0.03em] transition-all duration-300 ease-out ${
-              isFiringCero ? 'opacity-0 scale-[1.06] blur-[3px]' : 'opacity-100'
-            }`}
-          >
-            <span
-              className={
-                isGateOpen ? 'anim-nihongo-whip leading-[1.08] pb-1' : 'opacity-0 leading-[1.08] pb-1'
-              }
-            >
-              nihongo
-            </span>
-            <span
-              className={
-                isGateOpen ? 'anim-flash-whip leading-[1.0] -mt-1.5' : 'opacity-0 leading-[1.0] -mt-1.5'
-              }
-            >
-              flash
-            </span>
+          {/* Wordmark whipping in smoothly (1.5x slower) as bolt moves left */}
+          <div className="flex flex-col items-start text-left font-montserrat-logo text-[#141414] text-[40px] sm:text-[44px] tracking-[-0.03em]">
+            <span className="anim-nihongo-whip leading-[1.08] pb-1">nihongo</span>
+            <span className="anim-flash-whip leading-[1.0] -mt-1.5">flash</span>
           </div>
         </div>
 
-        {/* Slogan */}
-        <div
-          className={`mt-3.5 flex items-center justify-center gap-2 font-poppins-slogan text-[14px] text-[#141414] tracking-wide transition-all duration-300 ease-out ${
-            isFiringCero ? 'opacity-0 scale-[1.06] blur-[3px]' : 'opacity-100'
-          }`}
-        >
-          <span className={isGateOpen ? 'anim-s1' : 'opacity-0'}>Fast.</span>
-          <span className={isGateOpen ? 'anim-s2' : 'opacity-0'}>Free.</span>
-          <span className={isGateOpen ? 'anim-s3' : 'opacity-0'}>Fluent.</span>
+        {/* Slogan: fast mask reveal / wipe-up */}
+        <div className="mt-3.5 flex items-center justify-center gap-2 font-poppins-slogan text-[14px] text-[#141414] tracking-wide">
+          <span className="inline-block overflow-hidden align-bottom py-0.5">
+            <span className="inline-block anim-s1">Fast.</span>
+          </span>
+          <span className="inline-block overflow-hidden align-bottom py-0.5">
+            <span className="inline-block anim-s2">Free.</span>
+          </span>
+          <span className="inline-block overflow-hidden align-bottom py-0.5">
+            <span className="inline-block anim-s3">Fluent.</span>
+          </span>
         </div>
-      </div>
-
-      {/* ENTRANCE: Bleach Garganta Black Dimensional Gate */}
-      <div className="absolute inset-0 z-20 flex pointer-events-none">
-        {GARGANTA_COLUMNS.map((col, idx) => (
-          <div key={idx} className="relative flex-1 h-full">
-            <div
-              style={{
-                transitionDelay: isGateOpen ? `${col.delay}ms` : '0ms',
-                transitionDuration: `${col.duration}ms`,
-                transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
-              }}
-              className={`absolute inset-x-[-0.5px] top-0 h-1/2 bg-[#080808] origin-top transition-transform ${
-                isGateOpen ? 'scale-y-0' : 'scale-y-100'
-              }`}
-            />
-            <div
-              style={{
-                transitionDelay: isGateOpen ? `${col.delay}ms` : '0ms',
-                transitionDuration: `${col.duration}ms`,
-                transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
-              }}
-              className={`absolute inset-x-[-0.5px] bottom-0 h-1/2 bg-[#080808] origin-bottom transition-transform ${
-                isGateOpen ? 'scale-y-0' : 'scale-y-100'
-              }`}
-            />
-            {col.line && (
-              <div
-                style={{
-                  transitionDelay: isGateOpen ? `${col.delay + 60}ms` : '0ms',
-                  transitionDuration: `${col.duration + 80}ms`,
-                }}
-                className={`absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-[1.5px] bg-[#080808] origin-center transition-transform ease-out ${
-                  isGateOpen ? 'scale-y-0' : 'scale-y-100'
-                }`}
-              />
-            )}
-          </div>
-        ))}
       </div>
     </div>
   );

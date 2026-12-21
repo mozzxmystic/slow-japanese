@@ -3,6 +3,7 @@ import { CheckCircle2, FileJson, Headphones, Play, RotateCcw, XCircle } from 'lu
 import type { JlptLevel, JlptQuestion, OpenExamSummary } from '../types/lms';
 import { openSourceApi } from '../services/openSourceApi';
 import { JlptListeningLab } from './JlptListeningLab';
+import { shuffleJlptQuestion } from '../utils/quizShuffle';
 
 interface JlptExamSimulatorProps {
   onRecordQuizResult: (correct: number, total: number) => void;
@@ -53,7 +54,7 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
         setStatusMsg('No questions found for that selection.');
         return;
       }
-      setActiveQuestions(res.questions);
+      setActiveQuestions(res.questions.map(shuffleJlptQuestion));
       setQIdx(0);
       setChosenOpt(null);
       setHistory([]);
@@ -84,7 +85,7 @@ export const JlptExamSimulator: React.FC<JlptExamSimulatorProps> = ({
           answerIndex: Number(item.answerIndex ?? item.answer ?? item.a ?? 0),
         }));
         if (!normalized.length) throw new Error('Empty JSON array');
-        setActiveQuestions(normalized.slice(0, 30));
+        setActiveQuestions(normalized.slice(0, 30).map(shuffleJlptQuestion));
         setQIdx(0);
         setChosenOpt(null);
         setHistory([]);

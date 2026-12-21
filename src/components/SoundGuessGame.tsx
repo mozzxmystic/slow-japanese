@@ -3,6 +3,7 @@ import {
   Check,
   Flag,
   Headphones,
+  Heart,
   HelpCircle,
   Infinity as InfinityIcon,
   RotateCcw,
@@ -153,6 +154,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
 
   const [score, setScore] = useState(0);
   const [combo, setCombo] = useState(1);
+  const [lives, setLives] = useState(3);
   const [correctCount, setCorrectCount] = useState(0);
   const [results, setResults] = useState<RoundResult[]>([]);
   const [completed, setCompleted] = useState(false);
@@ -224,6 +226,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
       setSpeakingRate(null);
       setScore(0);
       setCombo(1);
+      setLives(3);
       setCorrectCount(0);
       setResults([]);
       setCompleted(false);
@@ -302,6 +305,10 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
 
   const advanceQuestion = useCallback(() => {
     clearAdvanceTimer();
+    if (lives <= 0) {
+      setCompleted(true);
+      return;
+    }
     if (currentIndex + 1 >= questions.length) {
       if (roundLength === 'endless' && pool.length >= 4) {
         const lastReading = currentQuestion ? getSpeakable(currentQuestion.target) : undefined;
@@ -330,7 +337,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
     if (nextQ && isActiveRef.current) {
       triggerSpeak(nextQ.target, 'normal');
     }
-  }, [clearAdvanceTimer, currentIndex, questions, roundLength, pool, currentQuestion, answerMode, triggerSpeak]);
+  }, [clearAdvanceTimer, lives, currentIndex, questions, roundLength, pool, currentQuestion, answerMode, triggerSpeak]);
 
   const handleNext = advanceQuestion;
 
@@ -346,6 +353,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
       setSelectedOptionId(option.id);
       setResults((prev) => [...prev, { item: currentQuestion.target, correct }]);
 
+      let outOfLives = false;
       if (correct) {
         soundEffects.play('hit');
         const bonus = showHint ? 50 : 100;
@@ -363,12 +371,19 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
       } else {
         soundEffects.play('miss');
         setCombo(1);
+        const nextLives = Math.max(0, lives - 1);
+        setLives(nextLives);
+        outOfLives = nextLives <= 0;
       }
 
       clearAdvanceTimer();
       advanceTimerRef.current = window.setTimeout(() => {
         advanceTimerRef.current = null;
-        advanceQuestion();
+        if (outOfLives) {
+          setCompleted(true);
+        } else {
+          advanceQuestion();
+        }
       }, 1150);
     },
     [
@@ -378,6 +393,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
       showLevelModal,
       showHint,
       combo,
+      lives,
       score,
       bestScore,
       clearAdvanceTimer,
@@ -544,7 +560,7 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
                   </div>
                   <div>
                     <div className="text-base font-extrabold text-zinc-950">
-                      Round Complete!
+                      {lives === 0 ? 'Out of Lives!' : 'Round Complete!'}
                     </div>
                     <div className="text-xs text-zinc-700 mt-0.5 tabular-nums">
                       Score: {score} pts · Best: {Math.max(bestScore, score)} pts · {correctCount}/{answeredCount} ({accuracy}%)
@@ -667,6 +683,15 @@ export const SoundGuessGame: React.FC<SoundGuessGameProps> = ({
                     ) : (
                       `${currentIndex + 1}/${questions.length} · JLPT ${currentQuestion.target.level}`
                     )}
+                  </span>
+                  <span className="text-zinc-300 mx-0.5">|</span>
+                  <span className="flex items-center gap-0.5" aria-label={`${lives} of 3 lives remaining`}>
+                    {Array.from({ length: 3 }).map((_, i) => (
+                      <Heart
+                        key={i}
+                        className={`w-3.5 h-3.5 ${i < lives ? 'fill-rose-500 text-rose-500' : 'text-zinc-300'}`}
+                      />
+                    ))}
                   </span>
                 </div>
 

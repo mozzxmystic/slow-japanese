@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { openSourceApi } from '../services/openSourceApi';
 import type {
+  JapaneseMorphToken,
   JlptLevel,
   JukugoEntry,
   KanjiEntry,
@@ -195,6 +196,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
 
   // Word / Jukugo / Kanji click inspection & stroke tracing subview
   const [lookupTerm, setLookupTerm] = useState<string>('');
+  const [lookupMeta, setLookupMeta] = useState<{ base: string; reading: string; pos: string } | null>(null);
   const [lookupKanjiChars, setLookupKanjiChars] = useState<string[]>([]);
   const [lookupSelectedChar, setLookupSelectedChar] = useState<string>('');
   const [lookupJukugo, setLookupJukugo] = useState<(JukugoEntry & { exactMatch?: boolean })[]>([]);
@@ -203,6 +205,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupCharLoading, setLookupCharLoading] = useState(false);
   const [tracingChar, setTracingChar] = useState<string | null>(null);
+  const [tokensByLine, setTokensByLine] = useState<Record<string, JapaneseMorphToken[]>>({});
 
   // Sync state continuously to in-memory session so it survives closing Theatre or changing tabs
   useEffect(() => {
@@ -326,6 +329,38 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
   }, [transcript?.videoId, playerMountId]);
 
   const activeCues = useMemo(() => transcript?.cues || [], [transcript]);
+
+  // Batch morphological tokenization (kuromoji/IPADIC) for all subtitle lines
+  useEffect(() => {
+    const uniqueLines = Array.from(
+      new Set(activeCues.map((c) => c.ja).filter((line) => line && !tokensByLine[line]))
+    );
+    if (uniqueLines.length === 0) return;
+
+    let cancelled = false;
+    void openSourceApi
+      .tokenizeJapaneseLines(uniqueLines)
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.tokenized)) return;
+        setTokensByLine((prev) => {
+          const next = { ...prev };
+          uniqueLines.forEach((line, idx) => {
+            const toks = res.tokenized[idx];
+            if (Array.isArray(toks) && toks.length > 0) {
+              next[line] = toks;
+            }
+          });
+          return next;
+        });
+      })
+      .catch(() => {
+        // Fallback to regex segmentation silently if offline
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCues, tokensByLine]);
 
   const effectiveTime = Math.max(0, currentTime + syncOffsetSec);
 
@@ -468,7 +503,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     }
   };
 
-  const handleInspectTerm = async (rawTerm: string) => {
+  const handleInspectTerm = async (rawTerm: string, morph?: JapaneseMorphToken) => {
     const trimmed = rawTerm.trim();
     if (!trimmed) return;
 
@@ -478,19 +513,26 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
       // ignore
     }
 
-    const kanjiChars = Array.from(trimmed).filter((c) => KANJI_CHAR_RE.test(c));
+    const searchTarget = morph?.base?.trim() || trimmed;
+    const kanjiChars = Array.from(searchTarget).filter((c) => KANJI_CHAR_RE.test(c));
     const uniqueKanji = Array.from(new Set(kanjiChars));
-    const primaryKanjiRun = trimmed.match(/[\u4e00-\u9faf\u3400-\u4dbf]+/)?.[0] || trimmed;
-    const isCompound = kanjiChars.length > 1 || Array.from(trimmed).length > 1;
+    const primaryKanjiRun = searchTarget.match(/[\u4e00-\u9faf\u3400-\u4dbf]+/)?.[0] || searchTarget;
+    const isCompound = kanjiChars.length > 1 || Array.from(searchTarget).length > 1;
+    const vocabQuery = morph?.base ? morph.base : primaryKanjiRun;
 
     setLookupTerm(trimmed);
+    setLookupMeta(
+      morph
+        ? { base: morph.base, reading: morph.reading, pos: morph.pos }
+        : null
+    );
     setLookupKanjiChars(uniqueKanji);
     setLookupSelectedChar(uniqueKanji[0] || '');
     setLookupJukugo([]);
     setLookupVocab([]);
     setLookupKanji(null);
     setLookupLoading(true);
-    speakJapanese(trimmed);
+    speakJapanese(morph?.reading || trimmed);
 
     try {
       const [jukugoRes, vocabRes, detailRes] = await Promise.all([
@@ -498,7 +540,7 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
           ? openSourceApi.getJukugo(primaryKanjiRun).catch(() => ({ items: [] }))
           : Promise.resolve({ items: [] }),
         isCompound
-          ? openSourceApi.getVocab('ALL', primaryKanjiRun, 8, 0).catch(() => ({ items: [] }))
+          ? openSourceApi.getVocab('ALL', vocabQuery, 8, 0).catch(() => ({ items: [] }))
           : Promise.resolve({ items: [] }),
         uniqueKanji[0]
           ? openSourceApi.getKanjiDetail(uniqueKanji[0]).catch(() => null)
@@ -513,8 +555,34 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
     }
   };
 
-  // Group contiguous Kanji characters (e.g. "市役所職員", "帰宅") into a single clickable Jukugo run
+  // Render real Japanese morphological words (kuromoji/IPADIC) so accidental 3-kanji
+  // collisions like "教室食べる" / "教室食べて" split cleanly into "教室" + "食べる/食べて".
   const renderInteractiveJapaneseLine = (text: string) => {
+    const morphs = tokensByLine[text];
+    if (morphs && morphs.length > 0) {
+      return morphs.map((tok, idx) => {
+        if (!tok.isClickable) return <span key={idx}>{tok.surface}</span>;
+        const showBase = tok.base && tok.base !== tok.surface;
+        const title = showBase
+          ? `Inspect 「${tok.surface}」 (base: ${tok.base} · ${tok.reading})`
+          : `Inspect 「${tok.surface}」 (${tok.reading})`;
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleInspectTerm(tok.surface, tok);
+            }}
+            title={title}
+            className="underline decoration-[#FFD21E] decoration-2 underline-offset-4 hover:bg-[#FFF7D6] rounded px-0.5 transition-colors font-extrabold text-zinc-950"
+          >
+            {tok.surface}
+          </button>
+        );
+      });
+    }
+
     const segments = text.split(KANJI_RUN_SPLIT_RE).filter(Boolean);
     return segments.map((seg, idx) => {
       const isKanjiRun = KANJI_CHAR_RE.test(seg);
@@ -1008,6 +1076,21 @@ export const TheatreImmersion: React.FC<TheatreImmersionProps> = ({
                 <div className="jp-font text-xl font-extrabold text-zinc-950 break-words">
                   {lookupTerm}
                 </div>
+                {lookupMeta && (lookupMeta.base !== lookupTerm || lookupMeta.reading) && (
+                  <div className="text-[11px] font-semibold text-zinc-600 mt-0.5 flex flex-wrap items-center gap-1.5">
+                    {lookupMeta.base !== lookupTerm && (
+                      <span className="jp-font text-amber-800 font-bold">
+                        Base: {lookupMeta.base}
+                      </span>
+                    )}
+                    {lookupMeta.reading && (
+                      <span className="jp-font text-zinc-500">{lookupMeta.reading}</span>
+                    )}
+                    {lookupMeta.pos && lookupMeta.pos !== 'other' && (
+                      <span className="uppercase text-[10px] text-zinc-400">{lookupMeta.pos}</span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <button

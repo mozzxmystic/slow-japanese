@@ -187,13 +187,34 @@ function normalizeSection(raw: unknown): ChoukaiSectionType | undefined {
     .trim()
     .replace(/[\s-]+/g, '_');
   if (VALID_SECTIONS.includes(s as ChoukaiSectionType)) return s as ChoukaiSectionType;
-  if (s.includes('kadai') || s.includes('task')) return 'kadai_rikai';
-  if (s.includes('pointo') || s.includes('point')) return 'pointo_rikai';
-  if (s.includes('gaiyou') || s.includes('gist') || s.includes('overview')) return 'gaiyou_rikai';
-  if (s.includes('hatsuwa') || s.includes('expr') || s.includes('utter')) return 'hatsuwa_hyougen';
-  if (s.includes('sokuji') || s.includes('quick') || s.includes('reply')) return 'sokuji_outou';
-  if (s.includes('tougou') || s.includes('integ')) return 'tougou_rikai';
+  if (s.includes('kadai') || s.includes('task') || s.includes('課題')) return 'kadai_rikai';
+  if (s.includes('pointo') || s.includes('point') || s.includes('ポイント')) return 'pointo_rikai';
+  if (s.includes('gaiyou') || s.includes('gist') || s.includes('overview') || s.includes('summary') || s.includes('概要')) return 'gaiyou_rikai';
+  if (s.includes('hatsuwa') || s.includes('expr') || s.includes('utter') || s.includes('発話')) return 'hatsuwa_hyougen';
+  if (s.includes('sokuji') || s.includes('quick') || s.includes('immediate') || s.includes('reply') || s.includes('response') || s.includes('即時')) return 'sokuji_outou';
+  if (s.includes('tougou') || s.includes('integ') || s.includes('統合')) return 'tougou_rikai';
   return undefined;
+}
+
+function parseScriptString(script: string): DialogueLine[] {
+  return script
+    .split(/\r?\n+/)
+    .map((rawLine) => rawLine.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const m = line.match(/^(M|F|W|N|Male|Female|Man|Woman|Narrator|男|女|問|A|B)\s*[:：]\s*(.+)$/i);
+      if (m) {
+        const sp = m[1].toUpperCase();
+        const role: 'W' | 'F' | 'M' | 'N' =
+          sp === 'M' || sp === 'MALE' || sp === 'MAN' || sp === '男' || sp === 'A'
+            ? 'M'
+            : sp === 'N' || sp === 'NARRATOR' || sp === '問'
+            ? 'N'
+            : 'F';
+        return { speaker: role, ja: m[2].trim(), en: '' };
+      }
+      return { speaker: 'F' as const, ja: line, en: '' };
+    });
 }
 
 function inferMondai(level: JlptLevel, section?: ChoukaiSectionType, rawMondai?: unknown): (1 | 2 | 3 | 4 | 5) | undefined {
@@ -289,25 +310,38 @@ export function parseListeningImport(
     );
     if (wasAutoFormatted) renamedIdsCount += 1;
 
-    // Dialogue lines (supports `audioLines` or Gemini's `lines`)
+    // Dialogue lines (supports native audioLines, Gemini lines, JLPTSuccess script_ja, japanese-daily-dialogue utterances, or transcript)
     const lineSource = Array.isArray(o.audioLines)
       ? o.audioLines
       : Array.isArray(o.lines)
       ? o.lines
+      : Array.isArray(o.script_ja)
+      ? o.script_ja
+      : Array.isArray(o.utterances)
+      ? o.utterances
+      : Array.isArray(o.dialogue)
+      ? o.dialogue
+      : typeof o.script_ja === 'string'
+      ? parseScriptString(o.script_ja)
+      : typeof o.transcript === 'string'
+      ? parseScriptString(o.transcript)
       : typeof o.prompt_ja === 'string'
       ? [{ speaker: o.speaker || 'F', ja: o.prompt_ja, en: o.prompt_en || '' }]
       : [];
 
     const audioLines: DialogueLine[] = lineSource
       .map((l) => {
+        if (typeof l === 'string' && l.trim()) {
+          return parseScriptString(l)[0] || null;
+        }
         if (!l || typeof l !== 'object') return null;
         const lr = l as Record<string, unknown>;
-        const ja = String(lr.ja || lr.text || '').trim();
+        const ja = String(lr.ja || lr.ja_sentence || lr.text || lr.utterance || lr.jp || '').trim();
         if (!ja) return null;
         return {
-          speaker: normalizeSpeaker(lr.speaker),
+          speaker: normalizeSpeaker(lr.speaker || lr.role),
           ja,
-          en: String(lr.en || lr.translation || lr.id || '').trim(),
+          en: String(lr.en || lr.en_sentence || lr.translation || lr.id || '').trim(),
         };
       })
       .filter((x): x is DialogueLine => Boolean(x));
@@ -317,6 +351,7 @@ export function parseListeningImport(
       return;
     }
 
+    const introJa = String(o.introJa || o.intro_ja || o.opening_ja || o.openingJa || '').trim() || undefined;
     const questionJa = String(o.questionJa || o.question_ja || '').trim() || undefined;
     const prompt = String(
       o.prompt ||
@@ -380,11 +415,18 @@ export function parseListeningImport(
       textOptions = o.textOptions.map((x) => String(x).trim()).filter(Boolean);
     }
 
-    if (Array.isArray(o.options) && o.options.length > 0) {
-      const firstObj = o.options.find((x) => x && typeof x === 'object') as Record<string, unknown> | undefined;
+    // Support `choices` alias (Open-JLPT / generic quiz formats)
+    const rawOptionsList = Array.isArray(o.options)
+      ? o.options
+      : Array.isArray(o.choices)
+      ? o.choices
+      : undefined;
+
+    if (rawOptionsList && rawOptionsList.length > 0) {
+      const firstObj = rawOptionsList.find((x) => x && typeof x === 'object') as Record<string, unknown> | undefined;
       if (firstObj && typeof firstObj.svg === 'string') {
         const svgs: CustomSvgOption[] = [];
-        o.options.forEach((opt, oi) => {
+        rawOptionsList.forEach((opt, oi) => {
           if (!opt || typeof opt !== 'object') return;
           const or = opt as Record<string, unknown>;
           const optId = String(or.id || `opt-${oi}`);
@@ -398,7 +440,7 @@ export function parseListeningImport(
         if (svgs.length > 0) customSvgOptions = svgs;
       } else {
         const texts: string[] = [];
-        o.options.forEach((opt, oi) => {
+        rawOptionsList.forEach((opt, oi) => {
           if (typeof opt === 'string') {
             texts.push(opt.trim());
           } else if (opt && typeof opt === 'object') {
@@ -414,7 +456,18 @@ export function parseListeningImport(
       }
     }
 
-    // Handle 1-based answer number fallback (`answer`: 1..4)
+    // Handle alternate answer keys (`answer`, `answer_index`, `correct_answer`, `correctIndex`)
+    if (answerIndex < 0 && typeof o.correctIndex === 'number') {
+      answerIndex = o.correctIndex;
+    }
+    if (answerIndex < 0 && typeof o.correct_index === 'number') {
+      answerIndex = o.correct_index;
+    }
+    if (answerIndex < 0 && typeof o.correct_answer === 'number') {
+      answerIndex = o.correct_answer >= 1 && o.correct_answer <= (textOptions?.length || audioChoices?.length || customSvgOptions?.length || 4)
+        ? o.correct_answer - 1
+        : o.correct_answer;
+    }
     if (answerIndex < 0 && typeof o.answer === 'number') {
       answerIndex = o.answer >= 1 ? o.answer - 1 : o.answer;
     }
@@ -447,6 +500,7 @@ export function parseListeningImport(
       mondai,
       section,
       prompt,
+      introJa,
       questionJa,
       audioLines,
       answerIndex,

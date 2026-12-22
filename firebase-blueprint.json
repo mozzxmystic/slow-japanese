@@ -131,6 +131,8 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 180 },
         "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "mimeType": { "type": "string", "maxLength": 120 },
+        "sectionId": { "type": "string", "maxLength": 180 },
+        "sectionLabel": { "type": "string", "maxLength": 180 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["mediaId", "lessonId", "courseId", "authorId", "mediaType", "sourceType", "title", "url", "createdAt"]

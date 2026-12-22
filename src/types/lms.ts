@@ -87,6 +87,8 @@ export interface LessonMediaItem {
   title: string;
   url: string;
   mimeType?: string;
+  sectionId?: string;
+  sectionLabel?: string;
 }
 
 export interface LessonItem {
@@ -161,6 +163,8 @@ export interface StudioTarget {
   lessonTitle?: string;
   level?: JlptLevel;
   isOpenJlpt?: boolean;
+  sectionId?: string;
+  sectionLabel?: string;
 }
 
 export interface StrokeOrderPath {

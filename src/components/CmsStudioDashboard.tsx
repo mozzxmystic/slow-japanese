@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -27,6 +27,7 @@ import {
 import { openSourceApi } from '../services/openSourceApi';
 import { FuriganaText } from './FuriganaText';
 import { MediaRenderer } from './MediaRenderer';
+import { buildLessonSections } from '../utils/lessonSections';
 
 interface CmsStudioDashboardProps {
   user: User | null;
@@ -108,10 +109,12 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
     mediaType: 'video' | 'image' | 'document';
     title: string;
     url: string;
+    sectionId: string;
   }>({
     mediaType: 'video',
     title: '',
     url: '',
+    sectionId: initialTarget?.sectionId || '',
   });
 
   const [forkLevel, setForkLevel] = useState<JlptLevel>(initialTarget?.level || 'N5');
@@ -120,9 +123,27 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
   const selectedLesson: LessonItem | undefined =
     selectedCourse?.lessons.find((l) => l.id === selectedLessonId) || selectedCourse?.lessons[0];
 
+  const lessonSectionOptions = useMemo(() => {
+    if (!selectedLesson || !selectedCourse) return [];
+    const secs = buildLessonSections(
+      {
+        id: selectedLesson.id,
+        title: lessonDraft.title || selectedLesson.title,
+        contentText: lessonDraft.contentText || selectedLesson.contentText,
+        grammarItems: selectedLesson.grammarItems,
+        vocabItems: selectedLesson.vocabItems,
+      },
+      selectedCourse.level
+    );
+    return secs.filter((s) => s.kind === 'grammar' || s.kind === 'vocab');
+  }, [selectedLesson, selectedCourse, lessonDraft.title, lessonDraft.contentText]);
+
   useEffect(() => {
     if (initialTarget?.level) {
       setForkLevel(initialTarget.level);
+    }
+    if (initialTarget?.sectionId) {
+      setMediaForm((prev) => ({ ...prev, sectionId: initialTarget.sectionId || '' }));
     }
     if (initialTarget?.courseId && customCourses.some((c) => c.id === initialTarget.courseId)) {
       setSelectedCourseId(initialTarget.courseId);
@@ -373,6 +394,16 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
     }
   };
 
+  const resolveSelectedSectionMeta = () => {
+    const sid = mediaForm.sectionId.trim();
+    if (!sid) return {};
+    const matched = lessonSectionOptions.find((s) => s.sectionKey === sid || s.id === sid);
+    return {
+      sectionId: matched ? matched.sectionKey : sid,
+      sectionLabel: matched ? matched.label : sid,
+    };
+  };
+
   const handleUploadLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedCourse || !selectedLesson || !user) return;
@@ -380,15 +411,21 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
     setStatusMsg('Uploading local file to server...');
     try {
       const uploaded = await openSourceApi.uploadLocalMedia(file);
+      const sectionMeta = resolveSelectedSectionMeta();
       await addFirestoreLessonMedia(user.uid, selectedCourse.id, selectedLesson.id, {
         mediaType: uploaded.mediaType,
         sourceType: 'local',
         title: uploaded.title,
         url: uploaded.url,
         mimeType: uploaded.mimeType,
+        ...sectionMeta,
       });
       await onRefreshCustomCourses();
-      setStatusMsg(`Uploaded "${uploaded.title}" and linked to Firestore lesson.`);
+      setStatusMsg(
+        sectionMeta.sectionLabel
+          ? `Uploaded "${uploaded.title}" for section ${sectionMeta.sectionLabel}.`
+          : `Uploaded "${uploaded.title}" and linked to whole lesson.`
+      );
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -402,15 +439,21 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
     if (!selectedCourse || !selectedLesson || !user || !mediaForm.url.trim()) return;
     setBusy(true);
     try {
+      const sectionMeta = resolveSelectedSectionMeta();
       await addFirestoreLessonMedia(user.uid, selectedCourse.id, selectedLesson.id, {
         mediaType: mediaForm.mediaType,
         sourceType: 'link',
         title: mediaForm.title.trim() || 'External Resource',
         url: mediaForm.url.trim(),
+        ...sectionMeta,
       });
       await onRefreshCustomCourses();
       setMediaForm({ ...mediaForm, title: '', url: '' });
-      setStatusMsg('Attached external media link to lesson.');
+      setStatusMsg(
+        sectionMeta.sectionLabel
+          ? `Attached link to section ${sectionMeta.sectionLabel}.`
+          : 'Attached external media link to whole lesson.'
+      );
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Failed to attach media link');
     } finally {
@@ -998,6 +1041,34 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
                       </label>
                     </div>
 
+                    {/* Section Target Picker (attach media to whole lesson or a specific grammar/vocab section) */}
+                    {lessonSectionOptions.length > 0 && (
+                      <div className="bg-[#FFFDF5] border border-amber-200/90 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-zinc-900">
+                            Attach Media To Section
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            Target a specific grammar/vocab item (e.g. 〜が, 〜に) or keep it on the whole lesson.
+                          </div>
+                        </div>
+                        <select
+                          value={mediaForm.sectionId}
+                          onChange={(e) =>
+                            setMediaForm({ ...mediaForm, sectionId: e.target.value })
+                          }
+                          className="min-w-[200px] max-w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-semibold jp-font"
+                        >
+                          <option value="">All sections (whole lesson)</option>
+                          {lessonSectionOptions.map((sec, idx) => (
+                            <option key={sec.sectionKey} value={sec.sectionKey}>
+                              {String(idx + 1).padStart(2, '0')}. {sec.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     <form
                       onSubmit={handleAddMediaLink}
                       className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-[#FAF9F5] p-3.5 rounded-2xl border border-zinc-200"
@@ -1045,15 +1116,28 @@ export const CmsStudioDashboard: React.FC<CmsStudioDashboardProps> = ({
                     <div className="space-y-3">
                       {selectedLesson.media.map((m) => (
                         <div key={m.id} className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span
+                              className={`jp-font font-bold px-2.5 py-0.5 rounded-lg border ${
+                                m.sectionId
+                                  ? 'bg-[#FFF7D6] border-amber-300 text-amber-900'
+                                  : 'bg-zinc-100 border-zinc-200 text-zinc-600'
+                              }`}
+                            >
+                              {m.sectionId
+                                ? `Section: ${m.sectionLabel || m.sectionId}`
+                                : 'All sections'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleRemoveMedia(m.id)}
+                              className="text-xs font-semibold text-rose-600 hover:underline"
+                            >
+                              Remove "{m.title}"
+                            </button>
+                          </div>
                           <MediaRenderer item={m} />
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleRemoveMedia(m.id)}
-                            className="text-xs font-semibold text-rose-600 hover:underline"
-                          >
-                            Remove "{m.title}"
-                          </button>
                         </div>
                       ))}
                       {selectedLesson.media.length === 0 && (

@@ -60,8 +60,36 @@
   animation: duckFloat 1.8s ease-in-out infinite;
 }
 
+@keyframes arrowNudgeLeft {
+  0%, 100% {
+    transform: translateX(0px);
+  }
+  50% {
+    transform: translateX(-4px);
+  }
+}
+
+@keyframes arrowNudgeRight {
+  0%, 100% {
+    transform: translateX(0px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+.kanji-arrow-nudge-left {
+  animation: arrowNudgeLeft 1.25s ease-in-out infinite;
+}
+
+.kanji-arrow-nudge-right {
+  animation: arrowNudgeRight 1.25s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .duck-bob {
+  .duck-bob,
+  .kanji-arrow-nudge-left,
+  .kanji-arrow-nudge-right {
     animation: none;
   }
   .flashcard-card {

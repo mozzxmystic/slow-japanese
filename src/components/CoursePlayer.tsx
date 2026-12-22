@@ -4,8 +4,10 @@ import {
   ArrowRight,
   Bookmark,
   Check,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Film,
   Play,
   Volume2,
   BookOpen,
@@ -14,6 +16,7 @@ import {
 } from 'lucide-react';
 import type {
   CourseItem,
+  JmdictEntry,
   JukugoEntry,
   KanjiEntry,
   LessonItem,
@@ -22,12 +25,19 @@ import type {
   StudioTarget,
 } from '../types/lms';
 import { openSourceApi } from '../services/openSourceApi';
-import { speakJapanese } from '../utils/japanese';
+import { kanaToRomaji, speakJapanese } from '../utils/japanese';
+import { expandKanjiNumberVariant, getNumberCounterReading } from '../utils/japaneseTokenizer';
 import { FuriganaText } from './FuriganaText';
 import { MediaRenderer } from './MediaRenderer';
 import { CourseThumbnail } from './CourseThumbnail';
 import { KanjiStrokeDemo } from './KanjiStrokeDemo';
 import { SentenceRomaji } from './SentenceRomaji';
+import {
+  buildLessonSections,
+  mediaMatchesSection,
+  sectionHasDedicatedMedia,
+  type ParsedLessonSection,
+} from '../utils/lessonSections';
 
 const COURSE_KANJI_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9faf]/;
 
@@ -191,12 +201,15 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
   const [sectionIndex, setSectionIndex] = useState<number>(0);
   const [materialPickerOpen, setMaterialPickerOpen] = useState<boolean>(false);
   const [lookupTerm, setLookupTerm] = useState<string>('');
-  const [lookupKind, setLookupKind] = useState<'pattern' | 'kanji'>('kanji');
+  const [lookupKind, setLookupKind] = useState<'pattern' | 'kanji' | 'kana'>('kanji');
   const [lookupGrammar, setLookupGrammar] = useState<OpenJlptGrammarItem | null>(null);
+  const [lookupGrammarMatches, setLookupGrammarMatches] = useState<OpenJlptGrammarItem[]>([]);
   const [lookupKanjiChars, setLookupKanjiChars] = useState<string[]>([]);
   const [lookupSelectedChar, setLookupSelectedChar] = useState<string>('');
   const [lookupJukugo, setLookupJukugo] = useState<(JukugoEntry & { exactMatch?: boolean })[]>([]);
   const [lookupVocab, setLookupVocab] = useState<OpenJlptVocabItem[]>([]);
+  const [lookupJmdict, setLookupJmdict] = useState<JmdictEntry[]>([]);
+  const [lookupComputedReading, setLookupComputedReading] = useState<string>('');
   const [lookupKanji, setLookupKanji] = useState<KanjiEntry | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupCharLoading, setLookupCharLoading] = useState(false);
@@ -214,50 +227,103 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
     }
   };
 
+  const handleStepLookupChar = (delta: -1 | 1) => {
+    if (lookupKanjiChars.length <= 1) return;
+    const currentIdx = Math.max(0, lookupKanjiChars.indexOf(lookupSelectedChar));
+    const nextIdx = currentIdx + delta;
+    if (nextIdx < 0 || nextIdx >= lookupKanjiChars.length) return;
+    void handleSelectLookupChar(lookupKanjiChars[nextIdx]);
+  };
+
   const handleInspectHighlight = async (
     rawTerm: string,
-    kind: 'pattern' | 'kanji',
+    kind: 'pattern' | 'kanji' | 'kana',
     grammarCtx?: OpenJlptGrammarItem
   ) => {
     const trimmed = rawTerm.trim();
     if (!trimmed) return;
     setLookupTerm(trimmed);
     setLookupKind(kind);
-    speakJapanese(trimmed);
+
+    // Compute special number + counter reading if applicable (e.g. 8月 -> はちがつ)
+    const numCounterMatch = trimmed.match(
+      /^([0-9０-９,]+)(時間|日間|年間|分間|週間|か月|ヶ月|カ月|[\u3400-\u4dbf\u4e00-\u9faf]+|つ)$/
+    );
+    const numCounterReading = numCounterMatch
+      ? getNumberCounterReading(numCounterMatch[1], numCounterMatch[2])
+      : null;
+    setLookupComputedReading(numCounterReading || '');
+    speakJapanese(numCounterReading || trimmed);
 
     if (kind === 'pattern' && grammarCtx) {
       setLookupGrammar(grammarCtx);
+      setLookupGrammarMatches([]);
       setLookupKanjiChars([]);
       setLookupSelectedChar('');
       setLookupJukugo([]);
       setLookupVocab([]);
+      setLookupJmdict([]);
       setLookupKanji(null);
       setLookupLoading(false);
       return;
     }
 
     setLookupGrammar(null);
-    const kanjiChars = Array.from(new Set(Array.from(trimmed).filter((c) => COURSE_KANJI_CHAR_RE.test(c))));
+    setLookupGrammarMatches([]);
+    const kanjiChars = Array.from(
+      new Set(Array.from(trimmed).filter((c) => COURSE_KANJI_CHAR_RE.test(c)))
+    );
+    const kanjiVariant = expandKanjiNumberVariant(trimmed);
     const primaryRun = trimmed.match(/[\u3400-\u4dbf\u4e00-\u9faf]+/)?.[0] || trimmed;
+    const vocabQuery = kanjiVariant || primaryRun;
+
     setLookupKanjiChars(kanjiChars);
     setLookupSelectedChar(kanjiChars[0] || '');
     setLookupJukugo([]);
     setLookupVocab([]);
+    setLookupJmdict([]);
     setLookupKanji(null);
     setLookupLoading(true);
 
     try {
       const [jukugoRes, vocabRes, detailRes] = await Promise.all([
         kanjiChars.length > 0
-          ? openSourceApi.getJukugo(primaryRun).catch(() => ({ items: [] }))
+          ? openSourceApi.getJukugo(kanjiVariant || primaryRun).catch(() => ({ items: [] }))
           : Promise.resolve({ items: [] }),
-        openSourceApi.getVocab('ALL', primaryRun, 6, 0).catch(() => ({ items: [] })),
+        openSourceApi.getVocab('ALL', vocabQuery, 6, 0).catch(() => ({ items: [] })),
         kanjiChars[0]
           ? openSourceApi.getKanjiDetail(kanjiChars[0]).catch(() => null)
           : Promise.resolve(null),
       ]);
+
+      let vocabItems = vocabRes.items || [];
+      let jmdictItems: JmdictEntry[] = [];
+      let grammarItems: OpenJlptGrammarItem[] = [];
+
+      // If no JLPT vocab match (common for kana words like この / おもしろい or particles), also query JMdict & Grammar
+      if (vocabItems.length === 0 || kind === 'kana') {
+        const [jmRes, grRes] = await Promise.all([
+          openSourceApi.searchJmdict(vocabQuery).catch(() => ({ items: [] })),
+          kind === 'kana'
+            ? openSourceApi.getGrammar('ALL', trimmed, 3, 0).catch(() => ({ items: [] }))
+            : Promise.resolve({ items: [] }),
+        ]);
+        jmdictItems = jmRes.items || [];
+        grammarItems = grRes.items || [];
+      }
+
+      // Secondary fallback for number+kanji using raw reading (e.g. はちがつ) if kanji variant returned nothing
+      if (vocabItems.length === 0 && jmdictItems.length === 0 && numCounterReading) {
+        const jmByReading = await openSourceApi
+          .searchJmdict(numCounterReading)
+          .catch(() => ({ items: [] }));
+        jmdictItems = jmByReading.items || [];
+      }
+
       setLookupJukugo(jukugoRes.items || []);
-      setLookupVocab(vocabRes.items || []);
+      setLookupVocab(vocabItems);
+      setLookupJmdict(jmdictItems);
+      setLookupGrammarMatches(grammarItems);
       setLookupKanji(detailRes);
     } finally {
       setLookupLoading(false);
@@ -288,58 +354,22 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
     ? Math.round((completedCount / course.lessons.length) * 100)
     : 0;
 
-  type LessonSection =
-    | { id: string; label: string; sublabel?: string; kind: 'grammar'; item: OpenJlptGrammarItem }
-    | { id: string; label: string; sublabel?: string; kind: 'vocab'; item: OpenJlptVocabItem }
-    | { id: string; label: string; sublabel?: string; kind: 'text'; text: string };
-
-  const lessonSections: LessonSection[] = useMemo(() => {
-    if (!activeLesson) return [];
-
-    const grammarCards =
-      activeLesson.grammarItems && activeLesson.grammarItems.length > 0
-        ? activeLesson.grammarItems
-        : parseGrammarBlocks(activeLesson.contentText, course.level);
-
-    if (grammarCards.length > 0) {
-      return grammarCards.map((g) => ({
-        id: g.id,
-        label: g.romaji ? `${g.pattern} (${g.romaji})` : g.pattern,
-        sublabel: g.meaning,
-        kind: 'grammar' as const,
-        item: g,
-      }));
-    }
-
-    const vocabCards =
-      activeLesson.vocabItems && activeLesson.vocabItems.length > 0
-        ? activeLesson.vocabItems
-        : parseVocabBlocks(activeLesson.contentText, course.level);
-
-    if (vocabCards.length > 0) {
-      return vocabCards.map((v) => ({
-        id: v.id,
-        label: v.reading && v.reading !== v.word ? `${v.word} (${v.reading})` : v.word,
-        sublabel: v.meanings.join(', '),
-        kind: 'vocab' as const,
-        item: v,
-      }));
-    }
-
-    return [
-      {
-        id: `${activeLesson.id}-text`,
-        label: activeLesson.title,
-        kind: 'text' as const,
-        text: activeLesson.contentText,
-      },
-    ];
-  }, [activeLesson, course.level]);
+  const lessonSections: ParsedLessonSection[] = useMemo(
+    () => buildLessonSections(activeLesson, course.level),
+    [activeLesson, course.level]
+  );
 
   const safeSectionIndex =
     lessonSections.length > 0 ? Math.min(sectionIndex, lessonSections.length - 1) : 0;
   const activeSection = lessonSections[safeSectionIndex];
   const isLastSection = safeSectionIndex >= lessonSections.length - 1;
+  const visibleMedia = useMemo(
+    () =>
+      activeLesson
+        ? activeLesson.media.filter((m) => mediaMatchesSection(m, activeSection))
+        : [],
+    [activeLesson, activeSection]
+  );
 
   useEffect(() => {
     const activeBtn = pageBtnRefs.current[safeSectionIndex];
@@ -391,6 +421,8 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
       lessonTitle: lesson.title,
       level: course.level,
       isOpenJlpt: course.coverType === 'openjlpt',
+      sectionId: activeSection?.sectionKey,
+      sectionLabel: activeSection?.label,
     });
   };
 
@@ -522,9 +554,9 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
         </div>
       )}
 
-      {!isMobile && activeLesson.media.length > 0 && (
+      {!isMobile && visibleMedia.length > 0 && (
         <div className="space-y-3">
-          {activeLesson.media.map((m) => (
+          {visibleMedia.map((m) => (
             <MediaRenderer key={m.id} item={m} />
           ))}
         </div>
@@ -596,7 +628,7 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
               </div>
             )}
             <div className="text-[11px] text-zinc-400 pt-0.5">
-              Tap highlighted particle or kanji to see its meaning
+              Tap any word, particle, or kanji to see its meaning
             </div>
           </div>
         );
@@ -679,6 +711,9 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             {lessonSections.map((sec, idx) => {
               const isCurrent = idx === safeSectionIndex;
+              const hasMedia = activeLesson
+                ? sectionHasDedicatedMedia(activeLesson.media, sec)
+                : false;
               return (
                 <button
                   key={sec.id}
@@ -687,14 +722,20 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                   }}
                   type="button"
                   onClick={() => goToSection(idx)}
-                  title={sec.label}
-                  className={`min-w-[30px] h-7 px-2 rounded-lg text-[11px] font-bold tabular-nums shrink-0 transition-colors ${
+                  title={hasMedia ? `${sec.label} · has media` : sec.label}
+                  className={`relative min-w-[30px] h-7 px-2 rounded-lg text-[11px] font-bold tabular-nums shrink-0 transition-colors ${
                     isCurrent
                       ? 'bg-[#FFD21E] text-zinc-950'
                       : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'
                   }`}
                 >
                   {idx + 1}
+                  {hasMedia && (
+                    <span
+                      className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-[#C2410C]"
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -790,6 +831,9 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                 <div className="max-h-64 overflow-y-auto divide-y divide-zinc-100 p-1.5">
                   {lessonSections.map((sec, idx) => {
                     const isCurrent = idx === safeSectionIndex;
+                    const hasMedia = activeLesson
+                      ? sectionHasDedicatedMedia(activeLesson.media, sec)
+                      : false;
                     return (
                       <button
                         key={sec.id}
@@ -816,6 +860,12 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                             <div className="text-[11px] text-zinc-500 truncate">{sec.sublabel}</div>
                           )}
                         </div>
+                        {hasMedia && (
+                          <Film
+                            className="w-3.5 h-3.5 text-[#C2410C] shrink-0"
+                            aria-label="Has attached media"
+                          />
+                        )}
                         {isCurrent && <Check className="w-3.5 h-3.5 text-amber-700 shrink-0" />}
                       </button>
                     );
@@ -900,9 +950,9 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
           </button>
         </div>
 
-        {isMobile && mobileLessonOpen && activeLesson && activeLesson.media.length > 0 && (
+        {isMobile && mobileLessonOpen && activeLesson && visibleMedia.length > 0 && (
           <div className="space-y-2.5">
-            {activeLesson.media.map((m) => (
+            {visibleMedia.map((m) => (
               <MediaRenderer key={m.id} item={m} />
             ))}
           </div>
@@ -1103,6 +1153,8 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                   className={`jp-font text-xl font-extrabold px-2 py-0.5 rounded-xl shrink-0 ${
                     lookupKind === 'pattern'
                       ? 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+                      : lookupKind === 'kana'
+                      ? 'bg-zinc-100 text-zinc-900 border border-zinc-200'
                       : 'bg-[#FFF7D6] text-[#C2410C] border border-amber-200'
                   }`}
                 >
@@ -1110,14 +1162,25 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                 </span>
                 <div className="min-w-0">
                   <div className="text-[11px] font-bold uppercase tracking-wide text-zinc-500">
-                    {lookupKind === 'pattern' ? 'Grammar Particle / Pattern' : 'Kanji & Word Meaning'}
+                    {lookupKind === 'pattern'
+                      ? 'Grammar Particle / Pattern'
+                      : lookupKind === 'kana'
+                      ? 'Word Meaning'
+                      : 'Kanji & Word Meaning'}
                   </div>
+                  {lookupComputedReading && (
+                    <div className="text-xs font-semibold text-amber-700 truncate">
+                      <span className="jp-font">{lookupComputedReading}</span>
+                      <span className="text-zinc-400 mx-1">·</span>
+                      <span className="italic">{kanaToRomaji(lookupComputedReading)}</span>
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => speakJapanese(lookupTerm)}
+                  onClick={() => speakJapanese(lookupComputedReading || lookupTerm)}
                   className="p-2 rounded-xl bg-[#FFD21E] text-zinc-950 hover:bg-amber-400"
                   title="Listen"
                 >
@@ -1171,85 +1234,136 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {/* 1. KANJI BREAKDOWN AT THE TOP + ANIMATED STROKE DRAW DEMO */}
-                  {lookupKanjiChars.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
-                          Kanji Breakdown
-                        </span>
-                        {lookupKanjiChars.length > 1 && (
-                          <div className="flex gap-1">
-                            {lookupKanjiChars.map((ch) => (
+                  {/* 1. KANJI BREAKDOWN AT THE TOP + ANIMATED STROKE DRAW DEMO + ROUND ARROWS */}
+                  {lookupKanjiChars.length > 0 &&
+                    (() => {
+                      const activeCharIdx = Math.max(
+                        0,
+                        lookupKanjiChars.indexOf(lookupSelectedChar || lookupKanjiChars[0])
+                      );
+                      const hasPrev = activeCharIdx > 0;
+                      const hasNext = activeCharIdx < lookupKanjiChars.length - 1;
+                      const multi = lookupKanjiChars.length > 1;
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
+                                Kanji Breakdown
+                              </span>
+                              {multi && (
+                                <span className="text-[10px] font-bold text-amber-800 bg-[#FFF7D6] border border-amber-200 rounded-full px-2 py-0.5 tabular-nums">
+                                  {activeCharIdx + 1} / {lookupKanjiChars.length}
+                                </span>
+                              )}
+                            </div>
+                            {multi && (
+                              <div className="flex gap-1">
+                                {lookupKanjiChars.map((ch) => (
+                                  <button
+                                    key={ch}
+                                    type="button"
+                                    onClick={() => void handleSelectLookupChar(ch)}
+                                    className={`w-7 h-7 rounded-full jp-font text-sm font-bold border transition-colors cursor-pointer ${
+                                      lookupSelectedChar === ch
+                                        ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950 shadow-xs'
+                                        : 'bg-white border-zinc-200 text-zinc-700 hover:border-amber-400'
+                                    }`}
+                                  >
+                                    {ch}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-stretch gap-2">
+                            {hasPrev && (
                               <button
-                                key={ch}
                                 type="button"
-                                onClick={() => void handleSelectLookupChar(ch)}
-                                className={`w-7 h-7 rounded-lg jp-font text-sm font-bold border ${
-                                  lookupSelectedChar === ch
-                                    ? 'bg-[#FFD21E] border-zinc-950 text-zinc-950'
-                                    : 'bg-white border-zinc-200 text-zinc-700'
-                                }`}
+                                onClick={() => handleStepLookupChar(-1)}
+                                aria-label="Previous kanji"
+                                title="Previous kanji"
+                                className="w-9 shrink-0 rounded-2xl bg-[#FFFDF5] hover:bg-[#FFD21E] border border-amber-300/90 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer"
                               >
-                                {ch}
+                                <ChevronLeft className="w-5 h-5 kanji-arrow-nudge-left" />
                               </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                            )}
 
-                      {lookupCharLoading ? (
-                        <div className="text-xs text-zinc-500 py-2">Loading kanji details...</div>
-                      ) : lookupKanji ? (
-                        <div className="rounded-2xl bg-[#FFFDF5] border border-amber-200 p-3 space-y-2">
-                          <div className="flex items-center gap-3">
-                            <div className="w-12 h-12 rounded-xl bg-white border border-amber-200 flex items-center justify-center jp-font text-2xl font-extrabold text-[#C2410C] shrink-0">
-                              {lookupKanji.kanji}
+                            <div className="flex-1 min-w-0 space-y-2">
+                              {lookupCharLoading ? (
+                                <div className="rounded-2xl bg-[#FFFDF5] border border-amber-200 p-4 text-xs text-zinc-500 text-center">
+                                  Loading kanji details...
+                                </div>
+                              ) : lookupKanji ? (
+                                <div className="rounded-2xl bg-[#FFFDF5] border border-amber-200 p-3 space-y-2">
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-12 h-12 rounded-xl bg-white border border-amber-200 flex items-center justify-center jp-font text-2xl font-extrabold text-[#C2410C] shrink-0">
+                                      {lookupKanji.kanji}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-sm font-bold text-zinc-950">
+                                        {lookupKanji.meanings.slice(0, 4).join(', ')}
+                                      </div>
+                                      <div className="text-[11px] text-zinc-500">
+                                        {lookupKanji.strokes ? `${lookupKanji.strokes} strokes` : ''}
+                                        {lookupKanji.level ? ` · JLPT ${lookupKanji.level}` : ''}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  {(lookupKanji.onReadings?.length > 0 ||
+                                    lookupKanji.kunReadings?.length > 0) && (
+                                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                                      {lookupKanji.onReadings?.length > 0 && (
+                                        <div className="bg-white rounded-lg border border-zinc-200/80 px-2 py-1">
+                                          <div className="text-[9px] font-bold uppercase text-zinc-400">
+                                            On
+                                          </div>
+                                          <div className="jp-font font-semibold text-zinc-800 truncate">
+                                            {lookupKanji.onReadings
+                                              .slice(0, 3)
+                                              .map((r) => r.kana)
+                                              .join('・')}
+                                          </div>
+                                        </div>
+                                      )}
+                                      {lookupKanji.kunReadings?.length > 0 && (
+                                        <div className="bg-white rounded-lg border border-zinc-200/80 px-2 py-1">
+                                          <div className="text-[9px] font-bold uppercase text-zinc-400">
+                                            Kun
+                                          </div>
+                                          <div className="jp-font font-semibold text-zinc-800 truncate">
+                                            {lookupKanji.kunReadings
+                                              .slice(0, 3)
+                                              .map((r) => r.kana)
+                                              .join('・')}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : null}
+
+                              {/* Animated KanjiVG Stroke Order Demo right under Kanji Breakdown */}
+                              <KanjiStrokeDemo char={lookupSelectedChar || lookupKanjiChars[0]} />
                             </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-sm font-bold text-zinc-950">
-                                {lookupKanji.meanings.slice(0, 4).join(', ')}
-                              </div>
-                              <div className="text-[11px] text-zinc-500">
-                                {lookupKanji.strokes ? `${lookupKanji.strokes} strokes` : ''}
-                                {lookupKanji.level ? ` · JLPT ${lookupKanji.level}` : ''}
-                              </div>
-                            </div>
+
+                            {hasNext && (
+                              <button
+                                type="button"
+                                onClick={() => handleStepLookupChar(1)}
+                                aria-label="Next kanji"
+                                title="Next kanji"
+                                className="w-9 shrink-0 rounded-2xl bg-[#FFFDF5] hover:bg-[#FFD21E] border border-amber-300/90 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer"
+                              >
+                                <ChevronRight className="w-5 h-5 kanji-arrow-nudge-right" />
+                              </button>
+                            )}
                           </div>
-                          {(lookupKanji.onReadings?.length > 0 ||
-                            lookupKanji.kunReadings?.length > 0) && (
-                            <div className="grid grid-cols-2 gap-2 text-[11px]">
-                              {lookupKanji.onReadings?.length > 0 && (
-                                <div className="bg-white rounded-lg border border-zinc-200/80 px-2 py-1">
-                                  <div className="text-[9px] font-bold uppercase text-zinc-400">On</div>
-                                  <div className="jp-font font-semibold text-zinc-800 truncate">
-                                    {lookupKanji.onReadings
-                                      .slice(0, 3)
-                                      .map((r) => r.kana)
-                                      .join('・')}
-                                  </div>
-                                </div>
-                              )}
-                              {lookupKanji.kunReadings?.length > 0 && (
-                                <div className="bg-white rounded-lg border border-zinc-200/80 px-2 py-1">
-                                  <div className="text-[9px] font-bold uppercase text-zinc-400">Kun</div>
-                                  <div className="jp-font font-semibold text-zinc-800 truncate">
-                                    {lookupKanji.kunReadings
-                                      .slice(0, 3)
-                                      .map((r) => r.kana)
-                                      .join('・')}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
                         </div>
-                      ) : null}
-
-                      {/* Animated KanjiVG Stroke Order Demo right under Kanji Breakdown */}
-                      <KanjiStrokeDemo char={lookupSelectedChar || lookupKanjiChars[0]} />
-                    </div>
-                  )}
+                      );
+                    })()}
 
                   {/* 2. VOCABULARY MATCH */}
                   {lookupVocab.length > 0 && (
@@ -1277,6 +1391,70 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                     </div>
                   )}
 
+                  {/* 2b. JMDICT MATCH (for plain kana words & number+counter fallbacks) */}
+                  {lookupJmdict.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
+                        Dictionary Match
+                      </div>
+                      {lookupJmdict.slice(0, 4).map((entry, idx) => (
+                        <div
+                          key={`${entry.word}-${idx}`}
+                          className="rounded-xl bg-[#FAF9F5] border border-zinc-200 px-3 py-2 space-y-0.5"
+                        >
+                          <div className="flex flex-wrap items-baseline gap-1.5">
+                            <span className="jp-font text-sm font-bold text-zinc-950">
+                              {entry.word}
+                            </span>
+                            {entry.reading && entry.reading !== entry.word && (
+                              <span className="jp-font text-xs text-amber-700">
+                                {entry.reading}
+                              </span>
+                            )}
+                            {entry.pos && (
+                              <span className="text-[10px] font-semibold text-zinc-400">
+                                {entry.pos}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-zinc-700">{entry.meanings.join(', ')}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 2c. GRAMMAR MATCH (for kana particles / expressions) */}
+                  {lookupGrammarMatches.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
+                        Grammar Note
+                      </div>
+                      {lookupGrammarMatches.slice(0, 2).map((gm) => (
+                        <div
+                          key={gm.id}
+                          className="rounded-xl bg-blue-50/60 border border-blue-200/80 px-3 py-2 space-y-0.5"
+                        >
+                          <div className="flex flex-wrap items-baseline gap-1.5">
+                            <span className="jp-font text-sm font-bold text-[#1D4ED8]">
+                              {gm.pattern}
+                            </span>
+                            {gm.romaji && (
+                              <span className="text-xs font-medium text-blue-700/80">
+                                ({gm.romaji})
+                              </span>
+                            )}
+                            {gm.level && (
+                              <span className="text-[10px] font-bold text-zinc-500">
+                                {gm.level}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-zinc-800">{gm.meaning}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {/* 3. COMPOUND / JUKUGO */}
                   {lookupJukugo.length > 0 && (
                     <div className="space-y-1.5">
@@ -1298,11 +1476,15 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                     </div>
                   )}
 
-                  {!lookupVocab.length && !lookupJukugo.length && !lookupKanji && (
-                    <div className="py-4 text-center text-xs text-zinc-500">
-                      No extra dictionary entries found for 「{lookupTerm}」.
-                    </div>
-                  )}
+                  {!lookupVocab.length &&
+                    !lookupJmdict.length &&
+                    !lookupGrammarMatches.length &&
+                    !lookupJukugo.length &&
+                    !lookupKanji && (
+                      <div className="py-4 text-center text-xs text-zinc-500">
+                        No extra dictionary entries found for 「{lookupTerm}」.
+                      </div>
+                    )}
                 </div>
               )}
             </div>

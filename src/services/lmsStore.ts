@@ -322,6 +322,8 @@ export async function fetchCustomCourses(uid?: string | null): Promise<CourseIte
                 title: md.title,
                 url: md.url,
                 mimeType: md.mimeType,
+                sectionId: md.sectionId,
+                sectionLabel: md.sectionLabel,
               };
             });
           } catch (error) {
@@ -512,6 +514,8 @@ export async function addFirestoreLessonMedia(
       createdAt: serverTimestamp(),
     };
     if (input.mimeType) payload.mimeType = input.mimeType.slice(0, 120);
+    if (input.sectionId) payload.sectionId = input.sectionId.slice(0, 180);
+    if (input.sectionLabel) payload.sectionLabel = input.sectionLabel.slice(0, 180);
     await setDoc(doc(db, 'courses', courseId, 'lessons', lessonId, 'media', mediaId), payload);
     return {
       id: mediaId,

@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { JapaneseMorphToken } from '../types/lms';
 import { kanaToRomaji, stripFurigana } from '../utils/japanese';
-import { fetchMorphTokens, getCachedMorphTokens } from '../utils/japaneseTokenizer';
+import {
+  fetchMorphTokens,
+  getCachedMorphTokens,
+  getNumberCounterReading,
+  normalizeMorphTokens,
+} from '../utils/japaneseTokenizer';
 
 const PUNCT_MAP: Record<string, string> = {
   '。': '.',
@@ -17,7 +22,18 @@ const PUNCT_MAP: Record<string, string> = {
   '～': '~',
 };
 
-function tokensToRomaji(tokens: JapaneseMorphToken[]): string {
+function expandNumberCounters(text: string): string {
+  return text.replace(
+    /([0-9０-９,]+)(時間|日間|年間|分間|週間|か月|ヶ月|カ月|[月時日年分秒人円歳才階回枚台冊本匹杯個番号度週つ])/g,
+    (full, numStr, counter) => {
+      const reading = getNumberCounterReading(numStr, counter);
+      return reading || full;
+    }
+  );
+}
+
+function tokensToRomaji(rawTokens: JapaneseMorphToken[]): string {
+  const tokens = normalizeMorphTokens(rawTokens);
   const parts: string[] = [];
 
   for (const tok of tokens) {
@@ -43,9 +59,9 @@ function tokensToRomaji(tokens: JapaneseMorphToken[]): string {
     } else if (tok.pos === 'particle' && surface === 'を') {
       rom = 'o';
     } else if (tok.reading && tok.reading !== '*') {
-      rom = kanaToRomaji(tok.reading);
+      rom = kanaToRomaji(expandNumberCounters(tok.reading));
     } else {
-      rom = kanaToRomaji(surface);
+      rom = kanaToRomaji(expandNumberCounters(surface));
     }
 
     if (!rom) continue;
@@ -63,13 +79,15 @@ function tokensToRomaji(tokens: JapaneseMorphToken[]): string {
 
 function buildQuickFallbackRomaji(rawText: string): string {
   // Replace {kanji|reading} with reading so quick fallback still gets accurate romaji for furigana parts
-  const expanded = rawText
-    .replace(/\{[^|{}]+\|([^|{}]+)\}/g, '$1')
-    .replace(/。/g, '. ')
-    .replace(/、/g, ', ')
-    .replace(/？/g, '? ')
-    .replace(/！/g, '! ')
-    .trim();
+  const expanded = expandNumberCounters(
+    rawText
+      .replace(/\{[^|{}]+\|([^|{}]+)\}/g, '$1')
+      .replace(/。/g, '. ')
+      .replace(/、/g, ', ')
+      .replace(/？/g, '? ')
+      .replace(/！/g, '! ')
+      .trim()
+  );
   const hasKanji = /[\u3400-\u4dbf\u4e00-\u9faf]/.test(expanded);
   if (hasKanji) return '';
   return kanaToRomaji(expanded).replace(/\s+([.,?!])/g, '$1').trim();

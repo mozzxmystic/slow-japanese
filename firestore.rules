@@ -150,7 +150,7 @@ service cloud.firestore {
 
     function isValidLessonMedia(data) {
       return data.keys().hasAll(['mediaId', 'lessonId', 'courseId', 'authorId', 'mediaType', 'sourceType', 'title', 'url', 'createdAt'])
-        && data.keys().hasOnly(['mediaId', 'lessonId', 'courseId', 'authorId', 'mediaType', 'sourceType', 'title', 'url', 'mimeType', 'createdAt'])
+        && data.keys().hasOnly(['mediaId', 'lessonId', 'courseId', 'authorId', 'mediaType', 'sourceType', 'title', 'url', 'mimeType', 'sectionId', 'sectionLabel', 'createdAt'])
         && isValidId(data.mediaId)
         && isValidId(data.lessonId)
         && isValidId(data.courseId)
@@ -160,6 +160,8 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
         && data.url is string && data.url.size() >= 1 && data.url.size() <= 1000
         && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 120))
+        && (!('sectionId' in data) || (data.sectionId is string && data.sectionId.size() <= 180))
+        && (!('sectionLabel' in data) || (data.sectionLabel is string && data.sectionLabel.size() <= 180))
         && data.createdAt is timestamp;
     }
 

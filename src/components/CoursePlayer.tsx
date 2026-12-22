@@ -1277,14 +1277,14 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                             )}
                           </div>
 
-                          <div className="flex items-stretch gap-2">
+                          <div className="flex items-center gap-2">
                             {hasPrev && (
                               <button
                                 type="button"
                                 onClick={() => handleStepLookupChar(-1)}
                                 aria-label="Previous kanji"
                                 title="Previous kanji"
-                                className="w-9 shrink-0 rounded-2xl bg-[#FFFDF5] hover:bg-[#FFD21E] border border-amber-300/90 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer"
+                                className="w-9 h-14 shrink-0 rounded-2xl bg-[#FFFDF5] hover:bg-[#FFD21E] border border-amber-200 hover:border-amber-400 text-zinc-950 shadow-xs flex items-center justify-center transition-colors cursor-pointer"
                               >
                                 <ChevronLeft className="w-5 h-5 kanji-arrow-nudge-left" />
                               </button>
@@ -1355,7 +1355,7 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                                 onClick={() => handleStepLookupChar(1)}
                                 aria-label="Next kanji"
                                 title="Next kanji"
-                                className="w-9 shrink-0 rounded-2xl bg-[#FFFDF5] hover:bg-[#FFD21E] border border-amber-300/90 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer"
+                                className="w-9 h-14 shrink-0 rounded-2xl bg-[#FFFDF5] hover:bg-[#FFD21E] border border-amber-200 hover:border-amber-400 text-zinc-950 shadow-xs flex items-center justify-center transition-colors cursor-pointer"
                               >
                                 <ChevronRight className="w-5 h-5 kanji-arrow-nudge-right" />
                               </button>

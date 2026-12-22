@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import crypto from 'crypto';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import kuromoji from 'kuromoji';
@@ -1215,6 +1217,14 @@ async function startServer() {
             next.pos_detail_1 === '接続助詞' &&
             ATTACH_CONJ_PARTICLES.has(next.surface_form);
           const isAux = next.pos === '助動詞';
+          const isSuffixVerb =
+            next.pos === '動詞' &&
+            next.pos_detail_1 === '接尾' &&
+            !KANJI_RE_SERVER.test(next.surface_form);
+          const isSuffixAdj =
+            next.pos === '形容詞' &&
+            next.pos_detail_1 === '接尾' &&
+            !KANJI_RE_SERVER.test(next.surface_form);
           const isBoundVerb =
             next.pos === '動詞' &&
             next.pos_detail_1 === '非自立' &&
@@ -1226,7 +1236,7 @@ async function startServer() {
             !KANJI_RE_SERVER.test(next.surface_form) &&
             ATTACH_AUX_ADJ.has(nextBase);
 
-          if (isConjParticle || isAux || isBoundVerb || isBoundAdj) {
+          if (isConjParticle || isAux || isSuffixVerb || isSuffixAdj || isBoundVerb || isBoundAdj) {
             surface += next.surface_form;
             reading += KATA_TO_HIRA(next.reading || next.surface_form);
             j++;
@@ -2255,14 +2265,50 @@ async function startServer() {
   });
 
   // =========================================================================
-  // JLPT Listening TTS — Gemini 3.8 TTS (Charon Male / Kore Female) + WAV Cache
+  // JLPT Listening TTS — Gemini 3.8 Expressive Multi-Speaker + MP3 Cache
   // =========================================================================
+  const execFileAsync = promisify(execFile);
   const TTS_CACHE_DIR = path.resolve(__dirname, 'uploads', 'tts-cache');
   if (!fs.existsSync(TTS_CACHE_DIR)) {
     fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
   }
-  const ttsInFlight = new Map<string, Promise<Buffer>>();
-  let ttsQuotaCooldownUntil = 0;
+  const ttsInFlight = new Map<string, Promise<{ buf: Buffer; mime: string }>>();
+  interface ModelCooldownInfo {
+    until: number;
+    scope: 'daily' | 'minute';
+    message: string;
+  }
+  const ttsModelCooldownUntil = new Map<string, ModelCooldownInfo>();
+
+  function parseRetryDelayMs(msg: string): { delayMs: number; scope: 'daily' | 'minute' } {
+    const isDaily = /per\s+day|rpd|requests?\s+per\s+day/i.test(msg);
+    const match = msg.match(/retry\s+in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+(?:\.\d+)?)\s*s)?/i);
+    if (match && (match[1] || match[2] || match[3])) {
+      const hours = Number(match[1] || 0);
+      const mins = Number(match[2] || 0);
+      const secs = Number(match[3] || 0);
+      const totalMs = Math.round((hours * 3600 + mins * 60 + secs) * 1000);
+      if (totalMs > 0) {
+        return { delayMs: totalMs, scope: isDaily || totalMs > 5 * 60_000 ? 'daily' : 'minute' };
+      }
+    }
+    return isDaily
+      ? { delayMs: 30 * 60_000, scope: 'daily' }
+      : { delayMs: 15_000, scope: 'minute' };
+  }
+
+  class TtsQuotaError extends Error {
+    model: string;
+    scope: 'daily' | 'minute';
+    retryAfterMs: number;
+    constructor(model: string, scope: 'daily' | 'minute', retryAfterMs: number, message: string) {
+      super(message);
+      this.name = 'TtsQuotaError';
+      this.model = model;
+      this.scope = scope;
+      this.retryAfterMs = retryAfterMs;
+    }
+  }
 
   type TtsSpeaker = 'M' | 'F' | 'W' | 'N';
   interface TtsLineInput {
@@ -2278,39 +2324,130 @@ async function startServer() {
     return 'F';
   }
 
-  async function synthesizeOrGetCachedWav(cacheKey: string, producer: () => Promise<Buffer>): Promise<Buffer> {
-    const filePath = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
-    if (fs.existsSync(filePath)) {
-      return fs.promises.readFile(filePath);
+  async function encodeWavToMp3(wavBuffer: Buffer, cacheKey: string): Promise<{ buf: Buffer; mime: string }> {
+    const nonce = crypto.randomBytes(4).toString('hex');
+    const tmpWav = path.join(TTS_CACHE_DIR, `${cacheKey}.${nonce}.tmp.wav`);
+    const tmpMp3 = path.join(TTS_CACHE_DIR, `${cacheKey}.${nonce}.tmp.mp3`);
+    const mp3Path = path.join(TTS_CACHE_DIR, `${cacheKey}.mp3`);
+    try {
+      await fs.promises.writeFile(tmpWav, wavBuffer);
+      // Mono 24kHz 64kbps MP3: ~5-6x smaller than raw WAV while preserving full warmth and expression
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        tmpWav,
+        '-ac',
+        '1',
+        '-ar',
+        '24000',
+        '-codec:a',
+        'libmp3lame',
+        '-b:a',
+        '64k',
+        tmpMp3,
+      ]);
+      const mp3Buf = await fs.promises.readFile(tmpMp3);
+      if (mp3Buf.length > 256) {
+        await fs.promises.rename(tmpMp3, mp3Path);
+        return { buf: mp3Buf, mime: 'audio/mpeg' };
+      }
+      throw new Error('Encoded MP3 output was empty.');
+    } catch (err) {
+      console.warn('[TTS MP3 encode fallback to WAV]', err instanceof Error ? err.message : err);
+      const wavPath = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+      await fs.promises.writeFile(wavPath, wavBuffer).catch(() => {});
+      return { buf: wavBuffer, mime: 'audio/wav' };
+    } finally {
+      await fs.promises.unlink(tmpWav).catch(() => {});
+      await fs.promises.unlink(tmpMp3).catch(() => {});
     }
-    if (Date.now() < ttsQuotaCooldownUntil) {
-      throw new Error('429 RESOURCE_EXHAUSTED: TTS quota cooldown active; using browser speech fallback.');
+  }
+
+  async function synthesizeOrGetCachedAudio(
+    cacheKey: string,
+    modelName: string,
+    producer: () => Promise<Buffer>,
+    cacheOnly = false
+  ): Promise<{ buf: Buffer; mime: string; cacheHit: boolean } | null> {
+    const mp3Path = path.join(TTS_CACHE_DIR, `${cacheKey}.mp3`);
+    if (fs.existsSync(mp3Path)) {
+      const buf = await fs.promises.readFile(mp3Path);
+      if (buf.length > 256) return { buf, mime: 'audio/mpeg', cacheHit: true };
     }
+
+    // Migrate any pre-existing expressive WAV clip into compact MP3 once
+    const wavPath = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+    if (fs.existsSync(wavPath)) {
+      const wavBuf = await fs.promises.readFile(wavPath);
+      if (wavBuf.length > 256) {
+        const compressed = await encodeWavToMp3(wavBuf, cacheKey);
+        return { ...compressed, cacheHit: true };
+      }
+    }
+
+    // Silent prefetch mode: return null when not on disk so we never spend Free Tier quota
+    if (cacheOnly) {
+      return null;
+    }
+
+    const cooldown = ttsModelCooldownUntil.get(modelName);
+    if (cooldown && Date.now() < cooldown.until) {
+      throw new TtsQuotaError(modelName, cooldown.scope, cooldown.until - Date.now(), cooldown.message);
+    }
+
     const existing = ttsInFlight.get(cacheKey);
-    if (existing) return existing;
+    if (existing) {
+      const res = await existing;
+      return { ...res, cacheHit: false };
+    }
 
     const promise = (async () => {
       try {
-        const wav = await producer();
-        await fs.promises.writeFile(filePath, wav);
-        return wav;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/429|resource_exhausted|quota|rate limit/i.test(msg)) {
-          ttsQuotaCooldownUntil = Date.now() + 45_000;
+        let lastErr: unknown;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const wav = await producer();
+            if (!wav || wav.length <= 256) {
+              throw new Error('TTS returned empty or corrupted audio buffer.');
+            }
+            return await encodeWavToMp3(wav, cacheKey);
+          } catch (err) {
+            lastErr = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/429|resource_exhausted|quota|rate limit/i.test(msg)) {
+              const { delayMs, scope } = parseRetryDelayMs(msg);
+              ttsModelCooldownUntil.set(modelName, {
+                until: Date.now() + delayMs,
+                scope,
+                message: msg,
+              });
+              throw new TtsQuotaError(modelName, scope, delayMs, msg);
+            }
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 600));
+            }
+          }
         }
-        throw err;
+        throw lastErr;
       } finally {
         ttsInFlight.delete(cacheKey);
       }
     })();
 
     ttsInFlight.set(cacheKey, promise);
-    return promise;
+    const out = await promise;
+    return { ...out, cacheHit: false };
   }
 
-  async function synthesizeSingleLineWav(speaker: TtsSpeaker, rawText: string): Promise<Buffer> {
-    if (!audioAi) {
+  async function synthesizeSingleLineAudio(
+    speaker: TtsSpeaker,
+    rawText: string,
+    cacheOnly = false
+  ): Promise<{ buf: Buffer; mime: string; cacheHit: boolean } | null> {
+    if (!audioAi && !cacheOnly) {
       throw new Error('GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.');
     }
     const text = normalizeJapaneseForTts(rawText).slice(0, 600);
@@ -2318,62 +2455,113 @@ async function startServer() {
     const voice = speaker === 'M' ? 'Charon' : 'Kore';
     const style =
       speaker === 'M'
-        ? 'Natural, clear adult male Japanese speaker for a JLPT listening test'
+        ? 'Natural, expressive adult male Japanese speaker for a JLPT listening test'
         : speaker === 'N'
         ? 'Clear, calm Japanese JLPT exam narrator reading a question'
-        : 'Natural, clear adult female Japanese speaker for a JLPT listening test';
+        : 'Natural, expressive adult female Japanese speaker for a JLPT listening test';
 
     const cacheKey = crypto
       .createHash('sha256')
-      .update(JSON.stringify({ v: 1, kind: 'line', speaker: speaker === 'M' ? 'M' : speaker === 'N' ? 'N' : 'F', voice, text }))
+      .update(
+        JSON.stringify({
+          v: 1,
+          kind: 'line',
+          speaker: speaker === 'M' ? 'M' : speaker === 'N' ? 'N' : 'F',
+          voice,
+          text,
+        })
+      )
       .digest('hex');
 
-    return synthesizeOrGetCachedWav(cacheKey, async () => {
-      const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text,
-            annotations: [{ type: 'speech_metadata', style }],
+    return synthesizeOrGetCachedAudio(
+      cacheKey,
+      'gemini-3.8-flash-lite-tts',
+      async () => {
+        if (!audioAi) {
+          throw new Error('GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.');
+        }
+        const interaction = await audioAi.interactions.create({
+          model: 'gemini-3.8-flash-lite-tts',
+          input: [
+            {
+              type: 'text',
+              text,
+              annotations: [{ type: 'speech_metadata', style }],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ language: 'ja-JP', voice }],
           },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [{ language: 'ja-JP', voice }],
-        },
-        store: false,
-      });
-      const b64 = interaction.output_audio?.data;
-      if (!b64) {
-        throw new Error('TTS returned no audio data.');
-      }
-      return Buffer.from(b64, 'base64');
-    });
+          store: false,
+        });
+        const b64 = interaction.output_audio?.data;
+        if (!b64) {
+          throw new Error('TTS returned no audio data.');
+        }
+        return Buffer.from(b64, 'base64');
+      },
+      cacheOnly
+    );
   }
+
+  app.get('/api/tts/quota', (_req, res) => {
+    const now = Date.now();
+    const cooldowns: Record<string, { until: number; scope: 'daily' | 'minute'; retryAfterMs: number }> = {};
+    for (const [model, info] of ttsModelCooldownUntil.entries()) {
+      if (info.until > now) {
+        cooldowns[model] = { until: info.until, scope: info.scope, retryAfterMs: info.until - now };
+      } else {
+        ttsModelCooldownUntil.delete(model);
+      }
+    }
+    res.json({ cooldowns });
+  });
 
   app.post('/api/tts/line', async (req, res) => {
     try {
       const speaker = normalizeTtsSpeaker(req.body?.speaker);
       const text = String(req.body?.text || '').trim();
+      const cacheOnly = Boolean(req.body?.cacheOnly || req.headers['x-tts-cache-only'] === '1');
       if (!text) {
         res.status(400).json({ error: 'Missing text.' });
         return;
       }
-      const wav = await synthesizeSingleLineWav(speaker, text);
-      res.setHeader('Content-Type', 'audio/wav');
+      const audio = await synthesizeSingleLineAudio(speaker, text, cacheOnly);
+      if (!audio) {
+        res.setHeader('X-TTS-Cache', 'MISS');
+        res.status(204).end();
+        return;
+      }
+      res.setHeader('Content-Type', audio.mime);
+      res.setHeader('X-TTS-Cache', audio.cacheHit ? 'HIT' : 'MISS');
+      res.setHeader('X-TTS-Source', 'gemini');
+      res.setHeader('X-TTS-Model', 'gemini-3.8-flash-lite-tts');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      res.send(wav);
+      res.send(audio.buf);
     } catch (err) {
+      if (err instanceof TtsQuotaError) {
+        console.warn(`[TTS /line quota] ${err.model} (${err.scope}) retry in ${Math.round(err.retryAfterMs / 1000)}s`);
+        res.status(429).json({
+          error: err.message,
+          quotaExhausted: true,
+          scope: err.scope,
+          model: err.model,
+          retryAfterMs: err.retryAfterMs,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'TTS generation failed';
+      console.error('[TTS /line error]', msg);
       const isQuota = /429|resource_exhausted|quota|rate limit/i.test(msg);
-      res.status(isQuota ? 429 : 502).json({ error: msg });
+      res.status(isQuota ? 429 : 502).json({ error: msg, quotaExhausted: isQuota });
     }
   });
 
   app.post('/api/tts/dialogue', async (req, res) => {
     try {
-      if (!audioAi) {
+      const cacheOnly = Boolean(req.body?.cacheOnly || req.headers['x-tts-cache-only'] === '1');
+      if (!audioAi && !cacheOnly) {
         res.status(503).json({ error: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.' });
         return;
       }
@@ -2391,71 +2579,137 @@ async function startServer() {
         return;
       }
 
-      // Single-speaker shortcut: faster, cheaper, guaranteed exact voice
-      const hasMale = lines.some((l) => l.speaker === 'M');
-      const hasFemale = lines.some((l) => l.speaker !== 'M');
-      if (!hasMale || !hasFemale) {
-        const speaker: TtsSpeaker = hasMale ? 'M' : lines[0].speaker === 'N' ? 'N' : 'F';
+      const roleOf = (sp: TtsSpeaker): 'Male' | 'Female' | 'Narrator' =>
+        sp === 'M' ? 'Male' : sp === 'N' ? 'Narrator' : 'Female';
+      const distinctRoles = Array.from(new Set(lines.map((l) => roleOf(l.speaker))));
+
+      // Single-speaker shortcut only when every turn truly belongs to the same role
+      if (distinctRoles.length === 1) {
+        const onlySpeaker = lines[0].speaker;
         const combined = lines.map((l) => l.text).join('。 ');
-        const wav = await synthesizeSingleLineWav(speaker, combined);
-        res.setHeader('Content-Type', 'audio/wav');
+        const audio = await synthesizeSingleLineAudio(onlySpeaker, combined, cacheOnly);
+        if (!audio) {
+          res.setHeader('X-TTS-Cache', 'MISS');
+          res.status(204).end();
+          return;
+        }
+        res.setHeader('Content-Type', audio.mime);
+        res.setHeader('X-TTS-Cache', audio.cacheHit ? 'HIT' : 'MISS');
+        res.setHeader('X-TTS-Source', 'gemini');
+        res.setHeader('X-TTS-Model', 'gemini-3.8-flash-lite-tts');
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        res.send(wav);
+        res.send(audio.buf);
         return;
       }
 
+      // Preserve the original v1 cache key for Male + Female dialogues so existing expressive cached clips stay intact!
+      const isClassicMaleFemale =
+        distinctRoles.every((r) => r === 'Male' || r === 'Female') &&
+        distinctRoles.length === 2;
+
       const normalized = lines.map((l) => ({
-        role: l.speaker === 'M' ? ('Male' as const) : ('Female' as const),
+        role: isClassicMaleFemale
+          ? l.speaker === 'M'
+            ? ('Male' as const)
+            : ('Female' as const)
+          : roleOf(l.speaker),
         text: l.text,
       }));
 
+      const voiceForRole: Record<'Male' | 'Female' | 'Narrator', string> = {
+        Male: 'Charon',
+        Female: 'Kore',
+        Narrator: isClassicMaleFemale ? 'Kore' : 'Zephyr',
+      };
+
+      const styleForRole: Record<'Male' | 'Female' | 'Narrator', string> = {
+        Male: 'Natural, expressive adult male Japanese speaker for a JLPT listening test',
+        Female: 'Natural, expressive adult female Japanese speaker for a JLPT listening test',
+        Narrator: 'Clear, calm Japanese JLPT exam narrator',
+      };
+
+      const cacheKeyObj = isClassicMaleFemale
+        ? { v: 1, kind: 'dialogue', voices: { Male: 'Charon', Female: 'Kore' }, normalized }
+        : {
+            v: 2,
+            kind: 'dialogue',
+            voices: Object.fromEntries(distinctRoles.map((r) => [r, voiceForRole[r]])),
+            normalized,
+          };
+
       const cacheKey = crypto
         .createHash('sha256')
-        .update(JSON.stringify({ v: 1, kind: 'dialogue', voices: { Male: 'Charon', Female: 'Kore' }, normalized }))
+        .update(JSON.stringify(cacheKeyObj))
         .digest('hex');
 
-      const wav = await synthesizeOrGetCachedWav(cacheKey, async () => {
-        const interaction = await audioAi.interactions.create({
-          model: 'gemini-3.8-flash-tts',
-          input: normalized.map((turn) => ({
-            type: 'text' as const,
-            text: `${turn.role}: ${turn.text}`,
-            annotations: [
-              {
-                type: 'speech_metadata' as const,
-                speaker: turn.role,
-                style:
-                  turn.role === 'Male'
-                    ? 'Natural, calm adult male Japanese speaker for a JLPT listening test'
-                    : 'Natural, clear adult female Japanese speaker for a JLPT listening test',
-              },
-            ],
-          })),
-          response_format: { type: 'audio' },
-          generation_config: {
-            speech_config: {
-              speakers: [
-                { speaker: 'Female', voice: 'Kore' },
-                { speaker: 'Male', voice: 'Charon' },
+      const audio = await synthesizeOrGetCachedAudio(
+        cacheKey,
+        'gemini-3.8-flash-tts',
+        async () => {
+          if (!audioAi) {
+            throw new Error('GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.');
+          }
+          const interaction = await audioAi.interactions.create({
+            model: 'gemini-3.8-flash-tts',
+            input: normalized.map((turn) => ({
+              type: 'text' as const,
+              text: `${turn.role}: ${turn.text}`,
+              annotations: [
+                {
+                  type: 'speech_metadata' as const,
+                  speaker: turn.role,
+                  style: styleForRole[turn.role],
+                },
               ],
+            })),
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: {
+                speakers: distinctRoles.map((r) => ({
+                  speaker: r,
+                  voice: voiceForRole[r],
+                })),
+              },
             },
-          },
-          store: false,
-        });
-        const b64 = interaction.output_audio?.data;
-        if (!b64) {
-          throw new Error('Multi-speaker TTS returned no audio data.');
-        }
-        return Buffer.from(b64, 'base64');
-      });
+            store: false,
+          });
+          const b64 = interaction.output_audio?.data;
+          if (!b64) {
+            throw new Error('Multi-speaker TTS returned no audio data.');
+          }
+          return Buffer.from(b64, 'base64');
+        },
+        cacheOnly
+      );
 
-      res.setHeader('Content-Type', 'audio/wav');
+      if (!audio) {
+        res.setHeader('X-TTS-Cache', 'MISS');
+        res.status(204).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', audio.mime);
+      res.setHeader('X-TTS-Cache', audio.cacheHit ? 'HIT' : 'MISS');
+      res.setHeader('X-TTS-Source', 'gemini');
+      res.setHeader('X-TTS-Model', 'gemini-3.8-flash-tts');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      res.send(wav);
+      res.send(audio.buf);
     } catch (err) {
+      if (err instanceof TtsQuotaError) {
+        console.warn(`[TTS /dialogue quota] ${err.model} (${err.scope}) retry in ${Math.round(err.retryAfterMs / 1000)}s`);
+        res.status(429).json({
+          error: err.message,
+          quotaExhausted: true,
+          scope: err.scope,
+          model: err.model,
+          retryAfterMs: err.retryAfterMs,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Dialogue TTS generation failed';
+      console.error('[TTS /dialogue error]', msg);
       const isQuota = /429|resource_exhausted|quota|rate limit/i.test(msg);
-      res.status(isQuota ? 429 : 502).json({ error: msg });
+      res.status(isQuota ? 429 : 502).json({ error: msg, quotaExhausted: isQuota });
     }
   });
 

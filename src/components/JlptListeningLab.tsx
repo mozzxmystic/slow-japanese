@@ -15,9 +15,13 @@ import {
   type ChoukaiSectionType,
   type ListeningQuestion,
 } from '../data/jlptListeningBank';
+import { LISTENING_N4_BANK } from '../data/jlptListeningN4';
 import { LISTENING_N3_BANK } from '../data/jlptListeningN3';
+import { LISTENING_N3_EXTRA } from '../data/jlptListeningN3Extra';
 import { LISTENING_N2_BANK } from '../data/jlptListeningN2';
+import { LISTENING_N2_EXTRA } from '../data/jlptListeningN2Extra';
 import { LISTENING_N1_BANK } from '../data/jlptListeningN1';
+import { LISTENING_N1_EXTRA } from '../data/jlptListeningN1Extra';
 import { ListeningPictureArt, PICTURE_LABELS } from './ListeningPictureArt';
 import { ListeningJsonUploader } from './ListeningJsonUploader';
 import {
@@ -34,11 +38,13 @@ import {
   segmentToTtsRequest,
 } from '../utils/listeningSegments';
 import {
+  TtsQuotaExhaustedError,
   fetchAndCacheTtsUrl,
   getCachedTtsUrl,
   hasMemoryCachedTts,
   makeTtsCacheKey,
   preloadQuestionAudio,
+  prioritizeListeningLevel,
 } from '../utils/listeningAudioCache';
 import type { JlptLevel } from '../types/lms';
 
@@ -83,9 +89,13 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
   const allQuestions = [
     ...customQuestions,
     ...LISTENING_BANK,
+    ...LISTENING_N4_BANK,
     ...LISTENING_N3_BANK,
+    ...LISTENING_N3_EXTRA,
     ...LISTENING_N2_BANK,
+    ...LISTENING_N2_EXTRA,
     ...LISTENING_N1_BANK,
+    ...LISTENING_N1_EXTRA,
   ];
 
   const handleImportCustom = useCallback((incoming: ListeningQuestion[]) => {
@@ -114,6 +124,7 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
 
   useEffect(() => {
     setSectionFilter('ALL');
+    prioritizeListeningLevel(level);
   }, [level]);
 
   useEffect(() => {
@@ -344,7 +355,35 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
       setSpeakerStatus('Loading studio voice...');
 
       void (async () => {
-        let studioRateLimited = false;
+        // Prioritize multi-speaker Male/Female dialogue requests before single-line narrator requests
+        // and use a 35s timeout for dialogues so longer N3–N1 clips finish and cache permanently
+        const segmentRequests = segments.map((seg) => segmentToTtsRequest(seg));
+        const segmentPrefetches: Promise<string>[] = new Array(segmentRequests.length);
+        const startSegmentFetch = (si: number) => {
+          const { endpoint, body } = segmentRequests[si];
+          const cacheKey = makeTtsCacheKey(endpoint, body);
+          if (hasMemoryCachedTts(cacheKey)) {
+            segmentPrefetches[si] = getCachedTtsUrl(cacheKey).then((url) => {
+              if (!url) throw new Error('Cache read returned null.');
+              return url;
+            });
+          } else {
+            const timeout = endpoint === '/api/tts/dialogue' ? 35000 : 20000;
+            segmentPrefetches[si] = fetchAndCacheTtsUrl(endpoint, body, undefined, timeout).then(
+              (r) => r.url
+            );
+          }
+          // Prevent unhandled rejections if user exits early or stops playback
+          segmentPrefetches[si].catch(() => {});
+        };
+        segmentRequests.forEach((req, si) => {
+          if (req.endpoint === '/api/tts/dialogue') startSegmentFetch(si);
+        });
+        segmentRequests.forEach((req, si) => {
+          if (req.endpoint !== '/api/tts/dialogue') startSegmentFetch(si);
+        });
+
+        const limitedEndpoints = new Set<string>();
         try {
           for (let si = 0; si < segments.length; si++) {
             if (playTokenRef.current !== token) return;
@@ -360,23 +399,22 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
               if (!ok) return;
             }
 
-            const { endpoint, body } = segmentToTtsRequest(seg);
+            const { endpoint, body } = segmentRequests[si];
             let playedStudio = false;
             const cacheKey = makeTtsCacheKey(endpoint, body);
             const hasMem = hasMemoryCachedTts(cacheKey);
             const cachedUrl = hasMem ? null : await getCachedTtsUrl(cacheKey);
             const hasLocalCache = hasMem || Boolean(cachedUrl);
 
-            if (!studioRateLimited || hasLocalCache) {
+            if (!limitedEndpoints.has(endpoint) || hasLocalCache) {
               try {
                 if (!hasLocalCache) {
                   setSpeakerStatus(`Loading audio (${si + 1}/${segments.length})...`);
                 }
-                const wavUrl =
-                  cachedUrl || (await fetchCachedWavUrl(endpoint, body, controller.signal, 10000));
+                const audioUrl = cachedUrl || (await segmentPrefetches[si]);
                 if (playTokenRef.current !== token) return;
                 setSpeakerStatus(seg.label);
-                await playWavUrl(wavUrl, playbackRate, token);
+                await playWavUrl(audioUrl, playbackRate, token);
                 playedStudio = true;
               } catch (err) {
                 if (playTokenRef.current !== token || controller.signal.aborted) return;
@@ -385,9 +423,15 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
                   setSpeakerStatus('Tap Play Audio to start playback.');
                   return;
                 }
-                const msg = err instanceof Error ? err.message : '';
-                if (/429|resource_exhausted|quota|rate limit|abort/i.test(msg)) {
-                  studioRateLimited = true;
+                if (err instanceof TtsQuotaExhaustedError) {
+                  // Only skip the specific model endpoint that hit quota (keeps Male/Female dialogues alive!)
+                  limitedEndpoints.add(endpoint);
+                } else {
+                  console.warn('[JLPT Listening TTS]', seg.kind, err);
+                  const msg = err instanceof Error ? err.message : '';
+                  if (/429|resource_exhausted|quota|rate limit/i.test(msg)) {
+                    limitedEndpoints.add(endpoint);
+                  }
                 }
               }
             }
@@ -398,14 +442,14 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
                 const line = seg.lines[li];
                 const fbLabel =
                   seg.kind === 'choice'
-                    ? `${seg.label} (voice)`
+                    ? `${seg.label} (device voice · not cached)`
                     : seg.kind === 'intro' || seg.kind === 'question'
-                    ? `${seg.label} (voice)`
+                    ? `${seg.label} (device voice · not cached)`
                     : line.speaker === 'M'
-                    ? 'Playing (Male · fallback)...'
+                    ? 'Male (waiting for AI voice · not cached)...'
                     : line.speaker === 'N'
-                    ? 'Playing situation...'
-                    : 'Playing (Female · fallback)...';
+                    ? 'Playing situation (device voice · not cached)...'
+                    : 'Female (waiting for AI voice · not cached)...';
                 await speakBrowserFallbackAsync(line.text, line.speaker, fallbackRate, token, fbLabel);
                 if (li + 1 < seg.lines.length) {
                   const ok = await waitPause(260, token);
@@ -425,7 +469,6 @@ export const JlptListeningLab: React.FC<JlptListeningLabProps> = ({
       })();
     },
     [
-      fetchCachedWavUrl,
       playWavUrl,
       readPrintedChoices,
       speakBrowserFallbackAsync,

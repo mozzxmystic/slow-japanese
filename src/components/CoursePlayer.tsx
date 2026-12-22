@@ -26,6 +26,8 @@ import { speakJapanese } from '../utils/japanese';
 import { FuriganaText } from './FuriganaText';
 import { MediaRenderer } from './MediaRenderer';
 import { CourseThumbnail } from './CourseThumbnail';
+import { KanjiStrokeDemo } from './KanjiStrokeDemo';
+import { SentenceRomaji } from './SentenceRomaji';
 
 const COURSE_KANJI_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9faf]/;
 
@@ -562,14 +564,29 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
               </div>
             )}
             {g.examples?.map((ex, ei) => (
-              <div key={ei} className="pt-2 border-t border-zinc-200/70">
-                <FuriganaText
-                  text={ex.furigana || ex.ja}
-                  highlightPatterns={particleHighlights}
-                  highlightKanji
-                  onHighlightClick={(term, kind) => void handleInspectHighlight(term, kind, g)}
-                />
-                {ex.en && <p className="text-xs text-zinc-500 mt-0.5">{ex.en}</p>}
+              <div
+                key={ei}
+                className="pt-2.5 border-t border-zinc-200/70 flex items-start justify-between gap-2.5"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <FuriganaText
+                    text={ex.furigana || ex.ja}
+                    highlightPatterns={particleHighlights}
+                    highlightKanji
+                    onHighlightClick={(term, kind) => void handleInspectHighlight(term, kind, g)}
+                  />
+                  <SentenceRomaji text={ex.furigana || ex.ja} />
+                  {ex.en && <p className="text-xs text-zinc-500 mt-0.5">{ex.en}</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => speakJapanese(ex.ja)}
+                  title="Listen to this sentence"
+                  aria-label="Listen to this sentence"
+                  className="w-8 h-8 rounded-xl bg-white border border-zinc-200 hover:bg-[#FFD21E] text-zinc-700 flex items-center justify-center shrink-0 mt-1 transition-colors"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             ))}
             {g.notes && (
@@ -608,19 +625,32 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
               <div className="text-xs sm:text-sm text-zinc-700 font-medium">
                 {v.meanings.join(', ')}
               </div>
-              {v.examples?.[0] && (
-                <div className="pt-2 border-t border-zinc-200/70">
-                  <FuriganaText
-                    text={v.examples[0].furigana || v.examples[0].ja}
-                    highlightPatterns={[v.word]}
-                    highlightKanji
-                    onHighlightClick={(term, kind) => void handleInspectHighlight(term, kind)}
-                  />
-                  {v.examples[0].en && (
-                    <div className="text-xs text-zinc-500 mt-0.5">{v.examples[0].en}</div>
-                  )}
+              {v.examples?.map((ex, ei) => (
+                <div
+                  key={ei}
+                  className="pt-2 border-t border-zinc-200/70 flex items-start justify-between gap-2.5"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <FuriganaText
+                      text={ex.furigana || ex.ja}
+                      highlightPatterns={[v.word]}
+                      highlightKanji
+                      onHighlightClick={(term, kind) => void handleInspectHighlight(term, kind)}
+                    />
+                    <SentenceRomaji text={ex.furigana || ex.ja} />
+                    {ex.en && <div className="text-xs text-zinc-500 mt-0.5">{ex.en}</div>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => speakJapanese(ex.ja)}
+                    title="Listen to this sentence"
+                    aria-label="Listen to this sentence"
+                    className="w-8 h-8 rounded-xl bg-white border border-zinc-200 hover:bg-[#FFD21E] text-zinc-700 flex items-center justify-center shrink-0 mt-1 transition-colors"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              )}
+              ))}
             </div>
             <button
               type="button"
@@ -1141,51 +1171,7 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {lookupVocab.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
-                        Vocabulary Match
-                      </div>
-                      {lookupVocab.slice(0, 3).map((v) => (
-                        <div
-                          key={v.id}
-                          className="rounded-xl bg-[#FAF9F5] border border-zinc-200 px-3 py-2 space-y-0.5"
-                        >
-                          <div className="flex flex-wrap items-baseline gap-1.5">
-                            <span className="jp-font text-sm font-bold text-zinc-950">{v.word}</span>
-                            {v.reading && (
-                              <span className="jp-font text-xs text-amber-700">{v.reading}</span>
-                            )}
-                            {v.level && (
-                              <span className="text-[10px] font-bold text-zinc-500">{v.level}</span>
-                            )}
-                          </div>
-                          <div className="text-xs text-zinc-700">{v.meanings.join(', ')}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {lookupJukugo.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
-                        Compound / Jukugo
-                      </div>
-                      {lookupJukugo.slice(0, 4).map((jk, i) => (
-                        <div
-                          key={`${jk.word}-${i}`}
-                          className="rounded-xl bg-white border border-zinc-200 px-3 py-2 space-y-0.5"
-                        >
-                          <div className="flex flex-wrap items-baseline gap-1.5">
-                            <span className="jp-font text-sm font-bold text-zinc-950">{jk.word}</span>
-                            <span className="jp-font text-xs text-amber-700">{jk.reading}</span>
-                          </div>
-                          <div className="text-xs text-zinc-600">{jk.meaning}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
+                  {/* 1. KANJI BREAKDOWN AT THE TOP + ANIMATED STROKE DRAW DEMO */}
                   {lookupKanjiChars.length > 0 && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
@@ -1215,7 +1201,7 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                       {lookupCharLoading ? (
                         <div className="text-xs text-zinc-500 py-2">Loading kanji details...</div>
                       ) : lookupKanji ? (
-                        <div className="rounded-2xl bg-[#FFFDF5] border border-amber-200 p-3 space-y-1.5">
+                        <div className="rounded-2xl bg-[#FFFDF5] border border-amber-200 p-3 space-y-2">
                           <div className="flex items-center gap-3">
                             <div className="w-12 h-12 rounded-xl bg-white border border-amber-200 flex items-center justify-center jp-font text-2xl font-extrabold text-[#C2410C] shrink-0">
                               {lookupKanji.kanji}
@@ -1232,7 +1218,7 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                           </div>
                           {(lookupKanji.onReadings?.length > 0 ||
                             lookupKanji.kunReadings?.length > 0) && (
-                            <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                            <div className="grid grid-cols-2 gap-2 text-[11px]">
                               {lookupKanji.onReadings?.length > 0 && (
                                 <div className="bg-white rounded-lg border border-zinc-200/80 px-2 py-1">
                                   <div className="text-[9px] font-bold uppercase text-zinc-400">On</div>
@@ -1259,6 +1245,56 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                           )}
                         </div>
                       ) : null}
+
+                      {/* Animated KanjiVG Stroke Order Demo right under Kanji Breakdown */}
+                      <KanjiStrokeDemo char={lookupSelectedChar || lookupKanjiChars[0]} />
+                    </div>
+                  )}
+
+                  {/* 2. VOCABULARY MATCH */}
+                  {lookupVocab.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
+                        Vocabulary Match
+                      </div>
+                      {lookupVocab.slice(0, 3).map((v) => (
+                        <div
+                          key={v.id}
+                          className="rounded-xl bg-[#FAF9F5] border border-zinc-200 px-3 py-2 space-y-0.5"
+                        >
+                          <div className="flex flex-wrap items-baseline gap-1.5">
+                            <span className="jp-font text-sm font-bold text-zinc-950">{v.word}</span>
+                            {v.reading && (
+                              <span className="jp-font text-xs text-amber-700">{v.reading}</span>
+                            )}
+                            {v.level && (
+                              <span className="text-[10px] font-bold text-zinc-500">{v.level}</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-zinc-700">{v.meanings.join(', ')}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 3. COMPOUND / JUKUGO */}
+                  {lookupJukugo.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-zinc-500">
+                        Compound / Jukugo
+                      </div>
+                      {lookupJukugo.slice(0, 4).map((jk, i) => (
+                        <div
+                          key={`${jk.word}-${i}`}
+                          className="rounded-xl bg-white border border-zinc-200 px-3 py-2 space-y-0.5"
+                        >
+                          <div className="flex flex-wrap items-baseline gap-1.5">
+                            <span className="jp-font text-sm font-bold text-zinc-950">{jk.word}</span>
+                            <span className="jp-font text-xs text-amber-700">{jk.reading}</span>
+                          </div>
+                          <div className="text-xs text-zinc-600">{jk.meaning}</div>
+                        </div>
+                      ))}
                     </div>
                   )}
 

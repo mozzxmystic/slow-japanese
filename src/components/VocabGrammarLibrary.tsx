@@ -22,6 +22,7 @@ import type {
   OpenJlptVocabItem,
 } from '../types/lms';
 import { kanaToRomaji, speakJapanese } from '../utils/japanese';
+import { SentenceRomaji } from './SentenceRomaji';
 
 interface VocabGrammarLibraryProps {
   masteredKanji: string[];
@@ -61,9 +62,13 @@ function extractUniqueKanji(text: string): string[] {
   return Array.from(seen);
 }
 
+
 function formatReadableFurigana(ja: string, furigana?: string): string | null {
   if (!furigana) return null;
-  const clean = furigana.replace(/<[^>]+>/g, '').trim();
+  const clean = furigana
+    .replace(/<[^>]+>/g, '')
+    .replace(/\{[^|{}]+\|([^|{}]+)\}/g, '$1')
+    .trim();
   if (!clean || clean === ja.trim()) return null;
   return clean;
 }
@@ -628,10 +633,11 @@ export const VocabGrammarLibrary: React.FC<VocabGrammarLibraryProps> = ({
                                   {ex.ja}
                                 </div>
                                 {helper && (
-                                  <div className="jp-font text-[11px] text-amber-800/90 mt-0.5">
+                                  <div className="jp-font text-[11px] text-zinc-500 mt-0.5">
                                     {helper}
                                   </div>
                                 )}
+                                <SentenceRomaji text={ex.furigana || ex.ja} className="mt-0.5" />
                                 <div className="text-[11px] text-zinc-600 mt-0.5">{ex.en}</div>
                               </div>
                               <button
@@ -913,10 +919,11 @@ export const VocabGrammarLibrary: React.FC<VocabGrammarLibraryProps> = ({
                                   {ex.ja}
                                 </div>
                                 {helper && (
-                                  <div className="jp-font text-[11px] text-amber-800/90 mt-0.5">
+                                  <div className="jp-font text-[11px] text-zinc-500 mt-0.5">
                                     {helper}
                                   </div>
                                 )}
+                                <SentenceRomaji text={ex.furigana || ex.ja} className="mt-0.5" />
                                 <div className="text-[11px] text-zinc-600 mt-0.5">{ex.en}</div>
                               </div>
                               <button

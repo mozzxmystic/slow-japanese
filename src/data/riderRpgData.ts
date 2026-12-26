@@ -19,7 +19,34 @@ export type MonsterSpriteKind =
   | 'dragon'
   | 'oni'
   | 'tengu'
-  | 'shogun';
+  | 'shogun'
+  | 'humanoid_slime'
+  | 'humanoid_ghost'
+  | 'humanoid_elemental'
+  | 'another_rider';
+
+export type AuraId = 'aura-yellow' | 'aura-green' | 'aura-purple' | 'aura-red';
+
+export interface RiderAura {
+  id: AuraId;
+  name: string;
+  jpName: string;
+  subtitle: string;
+  unlockHint: string;
+  primaryColor: string;
+  secondaryColor: string;
+  lightningColor: string;
+  atkMult: number;
+  critBonus: number;
+  defMult: number; // < 1 means take less damage
+  skillMult: number;
+  spRegenBonus: number;
+  timerBonusMs: number;
+  requiredStageCleared: number;
+  requiredN5Complete?: boolean;
+  requiredExamTaken?: boolean;
+  unlockedByDefault?: boolean;
+}
 
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 export type ItemCategory = 'stone' | 'gem' | 'relic' | 'core' | 'scroll';
@@ -71,11 +98,12 @@ export interface ForgeRecipe {
 export interface RiderWeapon {
   id: string;
   name: string;
-  mode: 'fist' | 'hiragana' | 'katakana' | 'dual' | 'thunder';
-  source: 'starter' | 'course' | 'forge';
+  mode: 'fist' | 'hiragana' | 'katakana' | 'bait_dual' | 'dual' | 'thunder';
+  source: 'starter' | 'trial' | 'course' | 'forge';
   rarity: ItemRarity;
   subtitle: string;
   unlockHint: string;
+  requiredHiraganaWave1?: boolean;
   requiredHiraganaComplete?: boolean;
   requiredKatakanaComplete?: boolean;
   requiredBothKana?: boolean;
@@ -188,6 +216,8 @@ export interface RpgSaveData {
   areaWaveProgress: Record<number, number>;
   equippedSkinId: string;
   equippedWeaponId: string;
+  equippedAuraId: AuraId;
+  unlockedTrialDual: boolean;
   craftedWeapons: string[];
   weaponUpgrades: Record<string, number>;
   inventory: Record<string, number>;
@@ -208,6 +238,8 @@ export const DEFAULT_RPG_SAVE: RpgSaveData = {
   areaWaveProgress: {},
   equippedSkinId: 'flash-base',
   equippedWeaponId: 'starter-fist',
+  equippedAuraId: 'aura-yellow',
+  unlockedTrialDual: false,
   craftedWeapons: [],
   weaponUpgrades: {},
   inventory: {},
@@ -436,6 +468,20 @@ export const RIDER_WEAPONS: RiderWeapon[] = [
     critBonus: 0,
     bladeLeftColor: '#E4E4E7',
     bladeRightColor: '#E4E4E7',
+  },
+  {
+    id: 'hiragana-trial-dual',
+    name: 'Twin Kana Edge',
+    mode: 'bait_dual',
+    source: 'trial',
+    rarity: 'uncommon',
+    subtitle: 'Cool static dual blades! Clear courses & forge to awaken animated blades.',
+    unlockHint: 'Clear Wave 1 on any Hiragana level',
+    requiredHiraganaWave1: true,
+    atkBonus: 11,
+    critBonus: 0.06,
+    bladeLeftColor: '#E2E8F0',
+    bladeRightColor: '#94A3B8',
   },
   {
     id: 'hiragana-blade',
@@ -765,6 +811,83 @@ export const RIDER_SKILLS: RiderSkill[] = [
 ];
 
 // ---------------------------------------------------------------------------
+// 4 ANIME "AURA" BUFF SKILLS (Active until end of wave! Yellow unlocked first)
+// ---------------------------------------------------------------------------
+export const RIDER_AURAS: RiderAura[] = [
+  {
+    id: 'aura-yellow',
+    name: 'Golden Flash Aura',
+    jpName: '黄金閃光オーラ',
+    subtitle: 'Blazing golden flame & cyan lightning. +30% ATK & +12% Crit until battle ends!',
+    unlockHint: 'Unlocked by default',
+    primaryColor: '#FACC15',
+    secondaryColor: '#FEF08A',
+    lightningColor: '#38BDF8',
+    atkMult: 1.3,
+    critBonus: 0.12,
+    defMult: 1,
+    skillMult: 1.15,
+    spRegenBonus: 4,
+    timerBonusMs: 0,
+    requiredStageCleared: 0,
+    unlockedByDefault: true,
+  },
+  {
+    id: 'aura-green',
+    name: 'Emerald Gale Aura',
+    jpName: '翠風旋オーラ',
+    subtitle: 'Swirling jade wind spirals. -35% DMG taken & +0.8s prompt timer until battle ends!',
+    unlockHint: 'Clear Kana Isles (Lv.10)',
+    primaryColor: '#10B981',
+    secondaryColor: '#A7F3D0',
+    lightningColor: '#FFFFFF',
+    atkMult: 1.1,
+    critBonus: 0.05,
+    defMult: 0.65,
+    skillMult: 1.1,
+    spRegenBonus: 6,
+    timerBonusMs: 800,
+    requiredStageCleared: 10,
+  },
+  {
+    id: 'aura-purple',
+    name: 'Violet Phantom Aura',
+    jpName: '紫幻炎オーラ',
+    subtitle: 'Twisting void plasma flames. +45% Skill DMG & +10 SP/turn until battle ends!',
+    unlockHint: 'Complete N5 chapter (or Clear N5 Lv.35)',
+    primaryColor: '#A855F7',
+    secondaryColor: '#F0ABFC',
+    lightningColor: '#E9D5FF',
+    atkMult: 1.18,
+    critBonus: 0.08,
+    defMult: 0.9,
+    skillMult: 1.45,
+    spRegenBonus: 10,
+    timerBonusMs: 0,
+    requiredStageCleared: 35,
+    requiredN5Complete: true,
+  },
+  {
+    id: 'aura-red',
+    name: 'Crimson Tempest Aura',
+    jpName: '紅蓮雷オーラ',
+    subtitle: 'Roaring scarlet vortex & purple lightning. +55% ATK & +20% Crit until battle ends!',
+    unlockHint: 'Complete N5 + JLPT Exam (or Clear N3 Lv.85)',
+    primaryColor: '#EF4444',
+    secondaryColor: '#FDA4AF',
+    lightningColor: '#C4B5FD',
+    atkMult: 1.55,
+    critBonus: 0.2,
+    defMult: 0.95,
+    skillMult: 1.35,
+    spRegenBonus: 6,
+    timerBonusMs: 0,
+    requiredStageCleared: 85,
+    requiredExamTaken: true,
+  },
+];
+
+// ---------------------------------------------------------------------------
 // 0 → N1 GRAND ARCHIPELAGO: 27 ISLANDS · 135 LEVELS!
 // - KANA: 2 isolated islands (10 levels, 3 waves/level)
 // - N5:   5 islands (25 levels, 3 waves/level; Island 5 = JUKUGO)
@@ -800,7 +923,7 @@ const TIER_PALETTES: Record<
   RpgTier,
   { theme: BossStage['theme']; skyTop: string; skyBottom: string; groundTop: string; groundBottom: string; land: string; stroke: string; waves: number }
 > = {
-  KANA: { theme: 'meadow', skyTop: '#60A5FA', skyBottom: '#DBEAFE', groundTop: '#65A30D', groundBottom: '#3F6212', land: '#65A30D', stroke: '#365314', waves: 3 },
+  KANA: { theme: 'meadow', skyTop: '#60A5FA', skyBottom: '#DBEAFE', groundTop: '#65A30D', groundBottom: '#3F6212', land: '#65A30D', stroke: '#365314', waves: 5 },
   N5: { theme: 'meadow', skyTop: '#38BDF8', skyBottom: '#E0F2FE', groundTop: '#4D7C0F', groundBottom: '#365314', land: '#4D7C0F', stroke: '#1A2E05', waves: 3 },
   N4: { theme: 'foundry', skyTop: '#334155', skyBottom: '#64748B', groundTop: '#475569', groundBottom: '#1E293B', land: '#64748B', stroke: '#0F172A', waves: 3 },
   N3: { theme: 'shrine', skyTop: '#7C2D12', skyBottom: '#EA580C', groundTop: '#57534E', groundBottom: '#292524', land: '#C2410C', stroke: '#7C2D12', waves: 5 },
@@ -878,6 +1001,10 @@ const MOB_ARCHETYPES: { kind: MonsterSpriteKind; en: string; jp: string; rom: st
   { kind: 'ghost', en: 'Wisp', jp: 'オバケ', rom: 'obake', weak: 'fire' },
   { kind: 'golem', en: 'Golem', jp: 'ゴーレム', rom: 'gooremu', weak: 'river' },
   { kind: 'dragon', en: 'Wyrm', jp: 'ワイバーン', rom: 'waibaan', weak: 'lightning' },
+  { kind: 'humanoid_slime', en: 'Ooze Knight', jp: '粘人', rom: 'nenjin', weak: 'fire' },
+  { kind: 'humanoid_ghost', en: 'Wraith', jp: '幽人', rom: 'yuujin', weak: 'fire' },
+  { kind: 'humanoid_elemental', en: 'Elem Avatar', jp: '精霊人', rom: 'seireijin', weak: 'river' },
+  { kind: 'another_rider', en: 'Another Rider', jp: '異形ライダー', rom: 'igyou raidaa', weak: 'lightning' },
 ];
 
 const TIER_IDX_COUNTER: Record<RpgTier, number> = { KANA: 0, N5: 0, N4: 0, N3: 0, N2: 0, N1: 0 };
@@ -1031,14 +1158,25 @@ export const GLOSSARY_KANJI: { char: string; reading: string; meaning: string; c
   { char: '月', reading: 'tsuki / getsu', meaning: 'Moon', color: '#9333EA' },
 ];
 
-// Spawn RANDOMLY 1, 2, or 3 scaled monsters from that island!
-export function shuffleWaveEnemies(stage: BossStage): MonsterSpecies[] {
+// Wave 1 spawns 1 monster, Wave 2 spawns 2 monsters, Wave 3+ spawns 3 monsters!
+export function shuffleWaveEnemies(stage: BossStage, waveNumber = 1): MonsterSpecies[] {
   const pool = MONSTER_ROSTER.filter((m) => !m.isBoss && m.islandId === stage.islandId);
   const src = pool.length > 0 ? pool : GENERATED_MOBS;
-  const count = 1 + Math.floor(Math.random() * 3); // 1, 2, or 3
+  const count = waveNumber <= 1 ? 1 : waveNumber === 2 ? 2 : 3;
   const picked: MonsterSpecies[] = [];
   for (let i = 0; i < count; i++) {
-    const base = src[Math.floor(Math.random() * src.length)];
+    // 18% chance on Wave 2+ to ambush with a random humanoid/Another Rider rival!
+    const useHumanoid = waveNumber >= 2 && Math.random() < 0.18;
+    const humanoidPool = MONSTER_ROSTER.filter(
+      (m) =>
+        !m.isBoss &&
+        (m.kind === 'humanoid_slime' ||
+          m.kind === 'humanoid_ghost' ||
+          m.kind === 'humanoid_elemental' ||
+          m.kind === 'another_rider')
+    );
+    const chosenPool = useHumanoid && humanoidPool.length > 0 ? humanoidPool : src;
+    const base = chosenPool[Math.floor(Math.random() * chosenPool.length)];
     picked.push({
       ...base,
       hpBase: Math.round(base.hpBase * stage.hpScale),
@@ -1087,9 +1225,12 @@ export function rollBattleLoot(
     else if (sp.kind === 'crab') add('shell-crab', 1);
     else if (sp.kind === 'crow') add('feather-crow', 1);
     else if (sp.kind === 'tentacle') add('ink-kraken', 1);
-    else if (sp.kind === 'ghost') add('ectoplasm', 1);
+    else if (sp.kind === 'ghost' || sp.kind === 'humanoid_ghost') add('ectoplasm', 1);
     else if (sp.kind === 'golem') add('rock-golem', 1);
     else if (sp.kind === 'dragon') add(Math.random() < 0.25 ? 'heart-dragon' : 'scale-dino', 1);
+    else if (sp.kind === 'humanoid_slime') add('gel-slime', 2);
+    else if (sp.kind === 'humanoid_elemental') add('gem-quartz', 1);
+    else if (sp.kind === 'another_rider') add(Math.random() < 0.45 ? 'shard-spark' : 'stone-amber', 1);
   }
 
   // Tier-specific relic & scroll farming drops!
@@ -1231,10 +1372,23 @@ export function isWeaponUnlocked(
   prog: CourseProgressSummary
 ): boolean {
   if (weapon.source === 'starter') return true;
+  if (weapon.source === 'trial') return Boolean(weapon.requiredHiraganaWave1 && save.unlockedTrialDual);
   if (weapon.source === 'forge') return save.craftedWeapons.includes(weapon.id);
   if (weapon.requiredBothKana) return prog.bothKanaComplete;
   if (weapon.requiredHiraganaComplete) return prog.hiraganaComplete;
   if (weapon.requiredKatakanaComplete) return prog.katakanaComplete;
+  return false;
+}
+
+export function isAuraUnlocked(
+  aura: RiderAura,
+  save: RpgSaveData,
+  prog: CourseProgressSummary
+): boolean {
+  if (aura.unlockedByDefault || aura.requiredStageCleared === 0) return true;
+  if (save.clearedStages.includes(aura.requiredStageCleared)) return true;
+  if (aura.requiredN5Complete && prog.n5Complete) return true;
+  if (aura.requiredExamTaken && prog.exclusiveUnlocked) return true;
   return false;
 }
 

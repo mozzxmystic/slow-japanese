@@ -151,20 +151,11 @@ export const KanaLessonPlayer: React.FC<KanaLessonPlayerProps> = ({
   }, [meta.lessonId]);
 
   const speakingItems: SpeakingPromptItem[] = useMemo(() => {
-    const withExamples = meta.chars
-      .filter((c) => c.example?.jp)
-      .map((c, idx) => ({
-        id: `${meta.lessonId}-spk-${idx}`,
-        ja: c.example!.jp,
-        en: `${c.example!.romaji} — ${c.example!.meaning}`,
-        label: `${c.kana} (${c.romaji})`,
-      }));
-    if (withExamples.length > 0) return withExamples;
-    return meta.chars.slice(0, 6).map((c, idx) => ({
+    return meta.chars.map((c, idx) => ({
       id: `${meta.lessonId}-syl-${idx}`,
       ja: c.kana,
       en: c.romaji,
-      label: `Syllable ${idx + 1}`,
+      label: `${meta.script === 'hiragana' ? 'Hiragana' : 'Katakana'} ${idx + 1}/${meta.chars.length}`,
     }));
   }, [meta]);
 
@@ -188,7 +179,6 @@ export const KanaLessonPlayer: React.FC<KanaLessonPlayerProps> = ({
     } else {
       soundEffects.play('miss');
     }
-    speakJapanese(currentQ.speakText);
   };
 
   const handleContinueChoice = () => {
@@ -378,16 +368,6 @@ export const KanaLessonPlayer: React.FC<KanaLessonPlayerProps> = ({
                     <div className="inline-flex px-2 py-0.5 rounded-lg bg-amber-100/90 text-amber-900 text-xs font-extrabold">
                       {c.romaji}
                     </div>
-                    {c.example && (
-                      <div className="pt-1.5 border-t border-zinc-100">
-                        <div className="jp-font text-xs font-extrabold text-zinc-900">
-                          {c.example.jp}
-                        </div>
-                        <div className="text-[11px] text-zinc-500 leading-snug">
-                          {c.example.meaning}
-                        </div>
-                      </div>
-                    )}
                     {c.note && (
                       <div className="mt-1 rounded-lg bg-amber-100/70 px-2 py-1 text-[10px] font-semibold text-amber-950 leading-snug">
                         {c.note}
@@ -587,7 +567,6 @@ export const KanaLessonPlayer: React.FC<KanaLessonPlayerProps> = ({
                       disabled={checkedOption}
                       onClick={() => {
                         setSelectedOption(opt);
-                        if (currentQ.mode === 'romaji-to-kana') speakJapanese(opt);
                       }}
                       className={`min-h-[54px] rounded-2xl border-2 border-b-4 font-extrabold transition-all active:translate-y-[1px] ${
                         currentQ.mode === 'romaji-to-kana' ? 'jp-font text-2xl' : 'text-lg'

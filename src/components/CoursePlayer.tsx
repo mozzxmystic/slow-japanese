@@ -721,16 +721,7 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
 
       {activeSection?.kind === 'vocab' && (() => {
         const v = activeSection.item;
-        const exampleItems = (v.examples || [])
-          .filter((ex) => ex.ja && /[\u3040-\u30ff\u4e00-\u9faf]/.test(ex.ja))
-          .map((ex, ei, arr) => ({
-            id: `${activeLesson.id}-v-${v.id || safeSectionIndex}-ex-${ei}`,
-            ja: ex.ja,
-            furigana: ex.furigana,
-            en: ex.en,
-            label: `${v.word} · Contoh ${ei + 1}/${arr.length}`,
-          }));
-        const fallbackWordItem =
+        const speakingItems =
           v.word && /[\u3040-\u30ff\u4e00-\u9faf]/.test(v.word)
             ? [
                 {
@@ -740,12 +731,11 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
                     v.reading && /[\u4e00-\u9faf]/.test(v.word)
                       ? `{${v.word}|${v.reading}}`
                       : v.word,
-                  en: v.meanings.join(', '),
+                  en: v.romaji || v.reading || undefined,
                   label: `Kosakata · ${course.level}`,
                 },
               ]
             : [];
-        const speakingItems = exampleItems.length > 0 ? exampleItems : fallbackWordItem;
         if (speakingItems.length === 0) return null;
         return (
           <SpeakingPracticeCard

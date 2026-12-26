@@ -398,7 +398,7 @@ export const SpeakingPracticeCard: React.FC<SpeakingPracticeCardProps> = ({
         </span>
       </div>
 
-      {/* Target Sentence Card */}
+      {/* Target Sentence / Character Card */}
       <div className="rounded-xl bg-white border border-zinc-200 p-3.5 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">
@@ -412,11 +412,23 @@ export const SpeakingPracticeCard: React.FC<SpeakingPracticeCardProps> = ({
           )}
         </div>
 
-        <div className="jp-font text-lg sm:text-xl font-bold text-zinc-950 leading-relaxed">
+        <div
+          className={`jp-font font-bold text-zinc-950 leading-relaxed ${
+            current.ja.length <= 2 ? 'text-5xl py-1' : 'text-lg sm:text-xl'
+          }`}
+        >
           <FuriganaText text={current.furigana || current.ja} />
         </div>
-        <SentenceRomaji text={current.furigana || current.ja} />
-        {current.en && <div className="text-xs text-zinc-500">{current.en}</div>}
+        {current.en && current.ja.length <= 2 ? (
+          <div className="inline-flex px-2.5 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-sm font-extrabold">
+            {current.en}
+          </div>
+        ) : (
+          <>
+            <SentenceRomaji text={current.furigana || current.ja} />
+            {current.en && <div className="text-xs text-zinc-500">{current.en}</div>}
+          </>
+        )}
       </div>
 
       {/* Action Buttons */}

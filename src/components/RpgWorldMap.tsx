@@ -235,7 +235,7 @@ export const RpgWorldMap: React.FC<RpgWorldMapProps> = ({ save, onStartStage }) 
               <span className="jp-font text-xs font-bold text-zinc-500">({selected.jpName})</span>
             </h3>
             <p className="text-xs text-zinc-600 mt-0.5">
-              {selected.totalWaves} waves (always replayable to farm relics!) · 3s timer per prompt!
+              {selected.totalWaves} waves (W1: 1 foe · W2: 2 foes · W3+: 3 foes · always replayable!)
             </p>
           </div>
           <span className="text-[11px] font-extrabold text-emerald-700 tabular-nums shrink-0">

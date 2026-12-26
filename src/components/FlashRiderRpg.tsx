@@ -22,6 +22,7 @@ import {
   DEFAULT_RPG_SAVE,
   ITEM_BY_ID,
   MONSTER_ROSTER,
+  RIDER_AURAS,
   RIDER_SKILLS,
   RIDER_SKINS,
   RIDER_WEAPONS,
@@ -29,6 +30,7 @@ import {
   countCourseProgress,
   getBossSpecies,
   getUpgradeCost,
+  isAuraUnlocked,
   isSkillUnlocked,
   isSkinUnlocked,
   isWeaponUnlocked,
@@ -37,9 +39,11 @@ import {
   rollBattleLoot,
   shuffleWaveEnemies,
   xpNeededForLevel,
+  type AuraId,
   type BattlePrompt,
   type BossStage,
   type MonsterSpecies,
+  type RiderAura,
   type RiderSkill,
   type RiderWeapon,
   type RpgSaveData,
@@ -201,6 +205,8 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
   const [riderMaxSp] = useState(70);
   const [gauge, setGauge] = useState(20);
   const [vulnerable, setVulnerable] = useState(false); // 2.5x damage taken on miss/timeout!
+  const [auraActive, setAuraActive] = useState(false); // stays ON until wave/battle ends!
+  const [unlockedBaitBanner, setUnlockedBaitBanner] = useState(false);
   const [enemiesUi, setEnemiesUi] = useState<ActiveEnemyVisual[]>([]);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [combo, setCombo] = useState(0);
@@ -245,7 +251,16 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     [save.equippedWeaponId]
   );
 
+  const equippedAura: RiderAura = useMemo(
+    () => RIDER_AURAS.find((a) => a.id === save.equippedAuraId) || RIDER_AURAS[0],
+    [save.equippedAuraId]
+  );
+
+  const auraActiveRef = useRef(false);
+  auraActiveRef.current = auraActive;
+
   const activeWeaponPlus = save.weaponUpgrades[activeWeapon.id] || 0;
+  const activePromptDurationMs = PROMPT_DURATION_MS + (auraActive ? equippedAura.timerBonusMs : 0);
   const computedMaxHp =
     110 + (save.level - 1) * 16 + activeSkin.bonusHp + Math.min(60, courseProg.totalDone * 2);
   const computedAtk =
@@ -268,6 +283,8 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     riderHurt: 0,
     riderGuard: false,
     riderDefeated: false,
+    riderDeathProgress: 0,
+    activeAura: null,
     shake: 0,
     flash: 0,
     flashColor: '#FFFFFF',
@@ -280,7 +297,8 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     sceneRef.current.skin = activeSkin;
     sceneRef.current.weapon = activeWeapon;
     sceneRef.current.stage = activeStage;
-  }, [activeSkin, activeWeapon, activeStage]);
+    sceneRef.current.activeAura = auraActive ? equippedAura : null;
+  }, [activeSkin, activeWeapon, activeStage, auraActive, equippedAura]);
 
   useEffect(() => {
     sceneRef.current.selectedUid = selectedUid;
@@ -377,12 +395,14 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       const t = (now - t0) / 1000;
       ctx.imageSmoothingEnabled = false;
       drawStageBackground(ctx, BOSS_STAGES[screen === 'title' ? 0 : 10], t);
-      drawRiderSprite(ctx, 118, 56, activeSkin, activeWeapon, t, {});
+      drawRiderSprite(ctx, 118, 56, activeSkin, activeWeapon, t, {
+        aura: screen === 'armory' ? equippedAura : null,
+      });
       id = requestAnimationFrame(tick);
     };
     id = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(id);
-  }, [isVisible, screen, activeSkin, activeWeapon]);
+  }, [isVisible, screen, activeSkin, activeWeapon, equippedAura]);
 
   // Main 60fps Battle Canvas loop
   useEffect(() => {
@@ -403,6 +423,9 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
 
       s.riderLunge = Math.max(0, s.riderLunge - dt * 3.8);
       s.riderHurt = Math.max(0, s.riderHurt - dt * 2.5);
+      if (s.riderDefeated) {
+        s.riderDeathProgress = Math.min(1, s.riderDeathProgress + dt * 0.9);
+      }
       s.shake = Math.max(0, s.shake - dt * 4.2);
       s.flash = Math.max(0, s.flash - dt * 3.6);
 
@@ -450,7 +473,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     }
 
     const isBossWave = waveNumber >= stage.totalWaves;
-    const list = isBossWave ? [getBossSpecies(stage)] : shuffleWaveEnemies(stage);
+    const list = isBossWave ? [getBossSpecies(stage)] : shuffleWaveEnemies(stage, waveNumber);
     const visuals = buildWaveVisuals(list, isBossWave);
 
     playRpgSfx('henshin', muted);
@@ -461,6 +484,9 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     setRiderSp(riderMaxSp);
     setGauge(25);
     setVulnerable(false);
+    setAuraActive(false);
+    auraActiveRef.current = false;
+    setUnlockedBaitBanner(false);
     setCombo(0);
     setTurn('player');
     setCommandTab('main');
@@ -477,6 +503,8 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     s.riderHurt = 0;
     s.riderGuard = false;
     s.riderDefeated = false;
+    s.riderDeathProgress = 0;
+    s.activeAura = null;
     s.particles = [];
     s.popups = [];
 
@@ -544,6 +572,10 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         ? 1
         : Math.min(stage.totalWaves, Math.max(curProg, waveNumber + 1));
 
+      // Bait Reward: Clear ANY wave on Hiragana stage → unlock static Dual Kana Edge!
+      const earnedTrialDual = stage.promptMode === 'hiragana' && !prev.unlockedTrialDual;
+      if (earnedTrialDual) setUnlockedBaitBanner(true);
+
       return {
         ...prev,
         level: nextLv,
@@ -551,6 +583,11 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         gold: prev.gold + gEarned,
         inventory: nextInv,
         clearedStages: nextCleared,
+        unlockedTrialDual: prev.unlockedTrialDual || earnedTrialDual,
+        equippedWeaponId:
+          earnedTrialDual && prev.equippedWeaponId === 'starter-fist'
+            ? 'hiragana-trial-dual'
+            : prev.equippedWeaponId,
         areaWaveProgress: { ...prev.areaWaveProgress, [stage.id]: nextWaveNum },
         bestCombo: Math.max(prev.bestCombo, finalCombo),
         totalWins: prev.totalWins + 1,
@@ -602,7 +639,8 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         const rawDmg = foe.species.atkBase + Math.floor(Math.random() * 4);
         const vulnMult = isVuln ? 2.5 : 1;
         const guardMult = guarding ? 0.42 : 1;
-        const dmg = Math.max(2, Math.round(rawDmg * vulnMult * guardMult));
+        const auraDefMult = auraActiveRef.current ? equippedAura.defMult : 1;
+        const dmg = Math.max(2, Math.round(rawDmg * vulnMult * guardMult * auraDefMult));
 
         runningHp = Math.max(0, runningHp - dmg);
         sceneRef.current.riderHurt = 1;
@@ -633,8 +671,16 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
 
         if (runningHp <= 0) {
           sceneRef.current.riderDefeated = true;
+          sceneRef.current.riderDeathProgress = 0.02;
+          sceneRef.current.activeAura = null;
+          sceneRef.current.shake = 1.4;
+          sceneRef.current.flash = 0.55;
+          sceneRef.current.flashColor = '#DC2626';
+          sceneRef.current.particles.push(
+            ...spawnParticles(56, 74, ['#FFD21E', '#EF4444', '#FFFFFF'], 22, 85)
+          );
           playRpgSfx('defeat', muted);
-          schedule(() => setScreen('defeat'), 820);
+          schedule(() => setScreen('defeat'), 1550);
           return;
         }
         schedule(() => stepAttack(idx + 1), 380);
@@ -642,7 +688,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
 
       schedule(() => stepAttack(0), 380);
     },
-    [muted, schedule]
+    [equippedAura.defMult, muted, schedule]
   );
 
   const handleFailedPrompt = useCallback(
@@ -676,13 +722,13 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     [muted, riderHp, runEnemyTeamTurn, schedule]
   );
 
-  // Strict 3.0-second countdown timer on every question prompt!
+  // Countdown timer on every question prompt (3.0s base + Emerald Gale Aura bonus!)
   useEffect(() => {
     if (screen !== 'battle' || turn !== 'prompt' || !pendingAction) return;
-    setTimeLeftMs(PROMPT_DURATION_MS);
+    setTimeLeftMs(activePromptDurationMs);
     const start = performance.now();
     const interval = window.setInterval(() => {
-      const remaining = Math.max(0, PROMPT_DURATION_MS - (performance.now() - start));
+      const remaining = Math.max(0, activePromptDurationMs - (performance.now() - start));
       setTimeLeftMs(remaining);
       if (remaining <= 0) {
         window.clearInterval(interval);
@@ -690,7 +736,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       }
     }, 50);
     return () => window.clearInterval(interval);
-  }, [screen, turn, pendingAction, handleFailedPrompt]);
+  }, [screen, turn, pendingAction, handleFailedPrompt, activePromptDurationMs]);
 
   const triggerActionPrompt = useCallback(
     (kind: PendingAction['kind'], skill?: RiderSkill) => {
@@ -706,12 +752,45 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       }
       const prompt = buildStagePrompt(activeStage);
       setPendingAction({ kind, skill, prompt });
-      setTimeLeftMs(PROMPT_DURATION_MS);
+      setTimeLeftMs(activePromptDurationMs);
       setLastAnswerNote(null);
       setTurn('prompt');
     },
-    [activeStage, gauge, muted, riderSp, turn]
+    [activePromptDurationMs, activeStage, gauge, muted, riderSp, turn]
   );
+
+  // Permanent-until-wave-end Aura activation!
+  const handleActivateAura = useCallback(() => {
+    if (turn !== 'player' || auraActiveRef.current) return;
+    setAuraActive(true);
+    auraActiveRef.current = true;
+    sceneRef.current.activeAura = equippedAura;
+    sceneRef.current.shake = 0.9;
+    sceneRef.current.flash = 0.48;
+    sceneRef.current.flashColor = equippedAura.secondaryColor;
+    sceneRef.current.particles.push(
+      ...spawnParticles(
+        56,
+        74,
+        [equippedAura.primaryColor, equippedAura.secondaryColor, equippedAura.lightningColor],
+        24,
+        92
+      )
+    );
+    sceneRef.current.popups.push({
+      x: 56,
+      y: 34,
+      vy: -26,
+      text: 'AURA ON!',
+      color: equippedAura.primaryColor,
+      life: 1.2,
+      maxLife: 1.2,
+      big: true,
+    });
+    playRpgSfx('henshin', muted);
+    playRpgSfx('lightning', muted);
+    setBattleLog(`${equippedAura.name} ON until battle ends! ${equippedAura.jpName}`);
+  }, [equippedAura, muted, turn]);
 
   const handleGuard = useCallback(() => {
     if (turn !== 'player') return;
@@ -753,7 +832,11 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
 
       const nextCombo = combo + 1;
       setCombo(nextCombo);
-      const critMult = 1.55 + activeWeapon.critBonus;
+      const auraOn = auraActiveRef.current;
+      const critMult = 1.55 + activeWeapon.critBonus + (auraOn ? equippedAura.critBonus : 0);
+      const auraAtkMult = auraOn ? equippedAura.atkMult : 1;
+      const auraSkillMult = auraOn ? equippedAura.skillMult : 1;
+      const effectiveAtk = Math.round(computedAtk * auraAtkMult);
       const s = sceneRef.current;
 
       const living = s.enemies.filter((e) => !e.defeated);
@@ -797,8 +880,11 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       s.flash = 0.42;
 
       if (pendingAction.kind === 'basic') {
-        const isDual = activeWeapon.mode === 'dual' || activeWeapon.mode === 'thunder';
-        const dmg = Math.round(computedAtk * critMult * (isDual ? 1.2 : 1));
+        const isDual =
+          activeWeapon.mode === 'dual' ||
+          activeWeapon.mode === 'thunder' ||
+          activeWeapon.mode === 'bait_dual';
+        const dmg = Math.round(effectiveAtk * critMult * (isDual ? 1.18 : 1));
         s.flashColor = isDual ? '#38BDF8' : '#FFD21E';
         s.fx = {
           element: isDual ? 'dual' : 'slash',
@@ -812,12 +898,13 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         applyHit(primaryTarget, dmg, '#FFD21E', true);
         playRpgSfx(isDual ? 'dualSlash' : 'slash', muted);
         playRpgSfx('crit', muted);
-        setRiderSp((sp) => Math.min(riderMaxSp, sp + 12));
+        const spPlus = 12 + (auraOn ? equippedAura.spRegenBonus : 0);
+        setRiderSp((sp) => Math.min(riderMaxSp, sp + spPlus));
         setGauge((g) => Math.min(100, g + 25));
         setBattleLog(`${activeWeapon.name}! ${dmg} DMG to ${primaryTarget.species.jpName}.`);
       } else if (pendingAction.kind === 'skill' && pendingAction.skill) {
         const sk = pendingAction.skill;
-        setRiderSp((sp) => Math.max(0, sp - sk.spCost));
+        setRiderSp((sp) => Math.max(0, sp - sk.spCost + (auraOn ? equippedAura.spRegenBonus : 0)));
         s.flashColor = sk.accent;
 
         if (sk.element === 'water' || sk.element === 'wind') {
@@ -833,7 +920,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
           for (const en of living) {
             const weakMult = sk.element === en.species.weakness ? 1.4 : 1;
             const dmg = Math.round(
-              computedAtk * sk.power * (sk.element === 'wind' ? 1.25 : 0.94) * critMult * weakMult
+              effectiveAtk * auraSkillMult * sk.power * (sk.element === 'wind' ? 1.25 : 0.94) * critMult * weakMult
             );
             applyHit(en, dmg, weakMult > 1 ? '#FFD21E' : sk.accent, true);
           }
@@ -977,6 +1064,10 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       activeWeapon.name,
       combo,
       computedAtk,
+      equippedAura.atkMult,
+      equippedAura.critBonus,
+      equippedAura.skillMult,
+      equippedAura.spRegenBonus,
       handleFailedPrompt,
       muted,
       pendingAction,
@@ -1030,12 +1121,13 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         } else {
           setBattleLog(`Belt ${gauge}% — need 100% for N-Bolt!`);
         }
-      } else if (/guard|defend|block|まも|ガード/.test(text)) handleGuard();
+      } else if (/aura|オーラ|super|power up|henshin/.test(text)) handleActivateAura();
+      else if (/guard|defend|block|まも|ガード/.test(text)) handleGuard();
       else if (/slash|attack|strike|斬|スラッシュ|こうげき/.test(text)) {
         triggerActionPrompt('basic');
       }
     },
-    [courseProg, gauge, handleGuard, pendingAction, resolvePlayerAnswer, triggerActionPrompt, turn]
+    [courseProg, gauge, handleActivateAura, handleGuard, pendingAction, resolvePlayerAnswer, triggerActionPrompt, turn]
   );
 
   const voiceHandlerRef = useRef(handleVoiceTranscript);
@@ -1470,6 +1562,50 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
           </div>
         </div>
 
+        <div className="space-y-2">
+          <h3 className="text-sm font-extrabold text-zinc-950">Aura Buff Skills (Lasts All Battle!)</h3>
+          <div className={isMobile ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
+            {RIDER_AURAS.map((au) => {
+              const unlocked = isAuraUnlocked(au, save, courseProg);
+              const equipped = save.equippedAuraId === au.id;
+              return (
+                <button
+                  key={au.id}
+                  type="button"
+                  disabled={!unlocked}
+                  onClick={() => {
+                    playRpgSfx('henshin', muted);
+                    setSave((p) => ({ ...p, equippedAuraId: au.id }));
+                  }}
+                  className={`text-left rounded-2xl border-2 p-3 flex items-center gap-3 ${
+                    equipped
+                      ? 'bg-[#FFFDF0] border-zinc-950'
+                      : unlocked
+                      ? 'bg-white border-zinc-200 hover:border-zinc-950'
+                      : 'bg-zinc-50 border-zinc-200 opacity-65'
+                  }`}
+                >
+                  <div
+                    className="w-9 h-9 rounded-xl border-2 border-zinc-950 shrink-0 flex items-center justify-center font-extrabold text-xs"
+                    style={{
+                      background: `radial-gradient(circle, ${au.secondaryColor} 20%, ${au.primaryColor} 85%)`,
+                    }}
+                  >
+                    気
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-extrabold text-xs text-zinc-950 truncate">{au.name}</div>
+                    <div className="text-[10px] text-zinc-600 line-clamp-1">{au.subtitle}</div>
+                    <div className="text-[10px] font-bold text-amber-700 mt-0.5">
+                      {unlocked ? (equipped ? 'Equipped (Yellow unlocked first!)' : 'Tap to equip') : au.unlockHint}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="pt-2 border-t border-zinc-200 flex items-center justify-between gap-2">
           {!confirmReset ? (
             <button
@@ -1527,6 +1663,17 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               ? `+${xpEarned} XP · +${goldEarned}g${leveledUp ? ` · LEVEL UP to Lv.${save.level}!` : ''}`
               : `Knocked out on ${activeStage.name} W${wave}. Grind earlier waves or smith stronger blades!`}
           </div>
+
+          {won && unlockedBaitBanner && (
+            <div className="rounded-2xl bg-[#FFD21E] border-2 border-white p-3 text-zinc-950 text-center space-y-0.5">
+              <div style={pixelFont} className="text-xs font-bold">
+                NEW DUAL BLADES UNLOCKED!
+              </div>
+              <div className="text-[11px] font-extrabold">
+                Twin Kana Edge equipped (static)! Complete Courses &amp; Forge to awaken animated blades!
+              </div>
+            </div>
+          )}
 
           {won && lootEntries.length > 0 && (
             <div className="rounded-2xl bg-zinc-900 border border-[#FFD21E]/40 p-3 space-y-1.5 text-left">
@@ -1610,7 +1757,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
   const riderHpPct = Math.max(0, Math.round((riderHp / riderMaxHp) * 100));
   const livingEnemies = enemiesUi.filter((e) => !e.defeated);
   const isBossWave = wave >= activeStage.totalWaves;
-  const timerPct = Math.max(0, Math.min(100, (timeLeftMs / PROMPT_DURATION_MS) * 100));
+  const timerPct = Math.max(0, Math.min(100, (timeLeftMs / activePromptDurationMs) * 100));
 
   return (
     <div className="space-y-2 pb-4">
@@ -1620,8 +1767,16 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <div className="flex-1 space-y-1 min-w-0">
             <div className="flex items-center justify-between font-bold gap-2">
-              <span className="text-[#FFD21E] flex items-center gap-1.5">
+              <span className="text-[#FFD21E] flex items-center gap-1.5 flex-wrap">
                 <span>Rider</span>
+                {auraActive && (
+                  <span
+                    className="px-1.5 py-0.5 rounded text-[9px] font-extrabold text-zinc-950"
+                    style={{ backgroundColor: equippedAura.primaryColor }}
+                  >
+                    AURA ON
+                  </span>
+                )}
                 {vulnerable && (
                   <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold animate-pulse">
                     2.5× DMG
@@ -1858,6 +2013,24 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
                       ? 'EX: 雷極 Overdrive!'
                       : 'Spark Kick!'
                     : `Belt (${gauge}%)`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={turn !== 'player' || auraActive}
+                onClick={handleActivateAura}
+                className={`col-span-2 min-h-[42px] rounded-2xl border-2 border-b-4 font-extrabold text-xs flex items-center justify-center gap-1.5 active:translate-y-[1px] transition-all ${
+                  auraActive
+                    ? 'bg-zinc-950 border-[#FFD21E] text-[#FFD21E]'
+                    : 'bg-[#FFF7D6] hover:bg-[#FFD21E] border-zinc-950 text-zinc-950'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>
+                  {auraActive
+                    ? `${equippedAura.name} ACTIVE (All Battle!)`
+                    : `Aura Buff · ${equippedAura.name} (Say "AURA"!)`}
                 </span>
               </button>
             </div>

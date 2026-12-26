@@ -1,6 +1,7 @@
 import type {
   BossStage,
   MonsterSpecies,
+  RiderAura,
   RiderElement,
   RiderSkin,
   RiderWeapon,
@@ -67,6 +68,8 @@ export interface BattleSceneState {
   riderHurt: number;
   riderGuard: boolean;
   riderDefeated: boolean;
+  riderDeathProgress: number; // 0..1 animated collapse sequence
+  activeAura: RiderAura | null;
   shake: number;
   flash: number;
   flashColor: string;
@@ -185,6 +188,166 @@ export function drawStageBackground(ctx: CanvasRenderingContext2D, stage: BossSt
   px(ctx, 0, 126, RPG_W, 10, '#00000033');
 }
 
+// Dramatic anime-style Aura renderers inspired by user references
+export function drawRiderAura(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  aura: RiderAura,
+  time: number,
+  layer: 'back' | 'front' = 'back'
+) {
+  ctx.save();
+  const cx = Math.round(x);
+  const footY = Math.round(y + 34);
+
+  if (aura.id === 'aura-yellow') {
+    // Super Golden Flash Flame + Cyan Lightning (back flame spires + front sparks!)
+    if (layer === 'back') {
+      const sway = Math.sin(time * 24) * 2.5;
+      // Outer blazing flame aura spikes
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.moveTo(cx - 24, footY);
+      ctx.lineTo(cx - 28 + sway, footY - 26);
+      ctx.lineTo(cx - 18, footY - 22);
+      ctx.lineTo(cx - 22 - sway, footY - 46);
+      ctx.lineTo(cx - 11, footY - 38);
+      ctx.lineTo(cx + sway * 0.6, footY - 64 - Math.sin(time * 32) * 5);
+      ctx.lineTo(cx + 12, footY - 38);
+      ctx.lineTo(cx + 24 + sway, footY - 48);
+      ctx.lineTo(cx + 18, footY - 24);
+      ctx.lineTo(cx + 28 - sway, footY - 28);
+      ctx.lineTo(cx + 24, footY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner incandescent yellow-white flame core
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.moveTo(cx - 16, footY);
+      ctx.lineTo(cx - 19 - sway * 0.5, footY - 24);
+      ctx.lineTo(cx - 10, footY - 34);
+      ctx.lineTo(cx, footY - 52 - Math.cos(time * 28) * 4);
+      ctx.lineTo(cx + 11, footY - 34);
+      ctx.lineTo(cx + 19 + sway * 0.5, footY - 22);
+      ctx.lineTo(cx + 16, footY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Rising vertical speed streaks
+      for (let i = 0; i < 6; i++) {
+        const sx = cx - 18 + i * 7;
+        const sy = footY - ((time * 88 + i * 17) % 52);
+        px(ctx, sx, sy, 2, 10, i % 2 === 0 ? '#FFFFFF' : '#FEF08A');
+      }
+    } else {
+      // Crackling Cyan-White Lightning Bolts jumping in front!
+      if (Math.sin(time * 29) > -0.25) {
+        const bx = cx + Math.sin(time * 43) * 14;
+        const by = y - 14 + ((Math.floor(time * 18) * 13) % 24);
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(bx - 6, by - 10);
+        ctx.lineTo(bx + 4, by - 2);
+        ctx.lineTo(bx - 4, by + 5);
+        ctx.lineTo(bx + 7, by + 15);
+        ctx.stroke();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+  } else if (aura.id === 'aura-green') {
+    // Swirling Emerald/Mint Crescent Wind Ribbons
+    for (let i = 0; i < 3; i++) {
+      const showFront = i % 2 === 0;
+      if ((layer === 'front') !== showFront) continue;
+      const phase = time * (4.8 + i * 0.7) + i * 2.1;
+      const ry = footY - 12 - i * 14;
+      const rx = 20 + i * 4;
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = i === 1 ? '#10B981' : '#A7F3D0';
+      ctx.lineWidth = 3 - i * 0.4;
+      ctx.beginPath();
+      const startA = phase;
+      ctx.ellipse(cx, ry, rx, 7, -0.14, startA, startA + Math.PI * 1.1);
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(cx, ry, rx, 7, -0.14, startA + 0.15, startA + Math.PI * 0.8);
+      ctx.stroke();
+    }
+    if (layer === 'back') {
+      ctx.globalAlpha = 0.25;
+      px(ctx, cx - 18, y - 16, 36, 52, '#10B981');
+    }
+  } else if (aura.id === 'aura-purple') {
+    // Swirling Violet/Magenta Void Plasma Flame Bands
+    for (let i = 0; i < 4; i++) {
+      const isFront = i === 1 || i === 3;
+      if ((layer === 'front') !== isFront) continue;
+      const phase = time * (5.2 + i * 0.4) + i * 1.6;
+      const ry = footY - 8 - i * 12;
+      const rx = 18 + Math.sin(phase) * 4 + (i % 2) * 5;
+      ctx.globalAlpha = 0.82;
+      ctx.strokeStyle = i % 2 === 0 ? '#9333EA' : '#E879F9';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, ry, rx, 6.5, 0.1 * (i % 2 === 0 ? 1 : -1), phase, phase + Math.PI * 1.25);
+      ctx.stroke();
+      ctx.strokeStyle = '#FAF5FF';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(cx, ry, rx - 1, 5, 0.1 * (i % 2 === 0 ? 1 : -1), phase + 0.2, phase + Math.PI * 0.9);
+      ctx.stroke();
+    }
+    if (layer === 'back') {
+      ctx.globalAlpha = 0.28 + Math.sin(time * 9) * 0.08;
+      px(ctx, cx - 16, y - 18, 32, 54, '#A855F7');
+    }
+  } else {
+    // Crimson Tempest Vortex + Purple-White Electric Lightning Arcs
+    if (layer === 'back') {
+      ctx.globalAlpha = 0.34;
+      px(ctx, cx - 22, y - 20, 44, 56, '#991B1B');
+      for (let i = 0; i < 3; i++) {
+        const ang = time * 6.5 + i * 2.1;
+        ctx.globalAlpha = 0.88;
+        ctx.strokeStyle = i === 0 ? '#EF4444' : '#FB7185';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(cx, y + 10, 22 + i * 3, ang, ang + Math.PI * 0.85);
+        ctx.stroke();
+      }
+    } else {
+      // Aggressive purple-white lightning bolts crackling across the Hero!
+      for (let b = 0; b < 2; b++) {
+        if (Math.sin(time * 24 + b * 2.4) > -0.2) {
+          const sx = cx + (b === 0 ? -18 : 16) + Math.sin(time * 35 + b) * 4;
+          const sy = y - 12 + b * 10;
+          ctx.strokeStyle = '#C4B5FD';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + (b === 0 ? 10 : -10), sy + 9);
+          ctx.lineTo(sx + (b === 0 ? -3 : 4), sy + 18);
+          ctx.lineTo(sx + (b === 0 ? 12 : -12), sy + 28);
+          ctx.stroke();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  ctx.restore();
+}
+
 export function drawRiderSprite(
   ctx: CanvasRenderingContext2D,
   baseX: number,
@@ -192,20 +355,50 @@ export function drawRiderSprite(
   skin: RiderSkin,
   weapon: RiderWeapon,
   time: number,
-  options: { hurt?: boolean; guard?: boolean; lunge?: number; lungeTargetX?: number; defeated?: boolean } = {}
+  options: {
+    hurt?: boolean;
+    guard?: boolean;
+    lunge?: number;
+    lungeTargetX?: number;
+    defeated?: boolean;
+    deathProgress?: number;
+    aura?: RiderAura | null;
+  } = {}
 ) {
-  const bob = options.defeated ? 0 : Math.sin(time * 5.2) > 0 ? 0 : 1;
+  const dp = Math.max(0, Math.min(1, options.deathProgress ?? (options.defeated ? 1 : 0)));
+  const isDead = options.defeated || dp > 0;
+  const bob = isDead ? 0 : Math.sin(time * 5.2) > 0 ? 0 : 1;
   const dist = (options.lungeTargetX ?? 126) - baseX;
-  const x = Math.round(baseX + (options.lunge || 0) * Math.min(72, dist * 0.55));
-  const y = Math.round(baseY + bob + (options.defeated ? 14 : 0));
+  const x = Math.round(baseX + (options.lunge || 0) * Math.min(72, dist * 0.55) - dp * 12);
+  const y = Math.round(baseY + bob + (dp > 0.28 ? (dp - 0.28) * 18 : 0));
   const p = skin.palette;
 
-  px(ctx, x - 14, baseY + 34, 30, 5, 'rgba(0,0,0,0.35)');
+  // Ground shadow widens as hero collapses
+  px(ctx, x - 14 - dp * 8, baseY + 34, 30 + dp * 16, 5, 'rgba(0,0,0,0.38)');
 
-  if (p.aura && !options.defeated) {
-    ctx.globalAlpha = 0.28 + Math.sin(time * 8) * 0.12;
+  // Back layer of active Aura skill (stays ON until end of wave!)
+  if (options.aura && !isDead) {
+    drawRiderAura(ctx, x, y, options.aura, time, 'back');
+  } else if (p.aura && !isDead) {
+    ctx.globalAlpha = 0.24 + Math.sin(time * 8) * 0.1;
     px(ctx, x - 14, y - 14, 30, 50, p.aura);
     ctx.globalAlpha = 1;
+  }
+
+  // Rotate hero backward onto the ground during death sequence!
+  ctx.save();
+  if (dp > 0) {
+    const pivotX = x - 6;
+    const pivotY = baseY + 34;
+    const fallAngle =
+      dp < 0.28
+        ? -dp * 0.65 // initial hit stagger
+        : dp < 0.65
+        ? -0.18 - ((dp - 0.28) / 0.37) * 0.65 // falling backward
+        : -0.83 - ((dp - 0.65) / 0.35) * 0.74; // collapse flat on back
+    ctx.translate(pivotX, pivotY);
+    ctx.rotate(fallAngle);
+    ctx.translate(-pivotX, -pivotY);
   }
 
   // Flowing Kamen Rider scarf
@@ -265,8 +458,15 @@ export function drawRiderSprite(
   px(ctx, x + 9, y + 12, 6, 2, main);
   px(ctx, x + 9, y + 13, 6, 5, trim);
 
-  // Left blade (Dual / Overdrive)
-  if (weapon.mode === 'dual' || weapon.mode === 'thunder') {
+  // Left blade (Dual / Unanimated Bait Dual / Overdrive)
+  if (weapon.mode === 'bait_dual') {
+    // Sleek static dual blade (NO animation, NO glowing sparks — bait for full weapons!)
+    px(ctx, x - 16, y + 11, 5, 2, '#475569');
+    for (let i = 0; i < 16; i++) {
+      px(ctx, x - 15 - Math.floor(i * 0.5), y + 11 - i, 3, 2, '#94A3B8');
+      px(ctx, x - 16 - Math.floor(i * 0.5), y + 11 - i, 1, 2, '#F1F5F9');
+    }
+  } else if (weapon.mode === 'dual' || weapon.mode === 'thunder') {
     const rCol = weapon.bladeRightColor;
     for (let i = 0; i < 18; i++) {
       px(ctx, x - 14 - Math.floor(i * 0.6), y + 12 - i, 3, 2, rCol);
@@ -275,8 +475,16 @@ export function drawRiderSprite(
     px(ctx, x - 16, y + 11, 5, 2, shade);
   }
 
-  // Right blade (Hiragana / Katakana / Dual / Overdrive)
-  if (
+  // Right blade (Hiragana / Katakana / Bait Dual / Dual / Overdrive)
+  if (weapon.mode === 'bait_dual') {
+    // Static right cool blade (no flicker/sparks)
+    px(ctx, x + 12, y + 12, 4, 3, '#18181B');
+    px(ctx, x + 15, y + 10, 3, 6, '#64748B');
+    for (let i = 0; i < 20; i++) {
+      px(ctx, x + 17 + i, y + 10 - Math.floor(i * 0.52), 3, 3, '#CBD5E1');
+      px(ctx, x + 17 + i, y + 10 - Math.floor(i * 0.52), 2, 1, '#FFFFFF');
+    }
+  } else if (
     weapon.mode === 'hiragana' ||
     weapon.mode === 'katakana' ||
     weapon.mode === 'dual' ||
@@ -297,12 +505,13 @@ export function drawRiderSprite(
       px(ctx, x + 22, y - 2, 2, 5, '#FEF08A');
       px(ctx, x + 31, y - 5, 2, 4, '#FB7185');
     }
-  } else if (Math.floor(time * 10) % 2 === 0) {
+  } else if (!isDead && Math.floor(time * 10) % 2 === 0) {
     px(ctx, x + 14, y + 11, 2, 2, '#FEF08A');
     px(ctx, x + 16, y + 14, 2, 2, '#FFD21E');
   }
 
-  // Helmet, lightning antennae & compound red eyes
+  // Helmet, lightning antennae & compound red eyes (dims when defeated!)
+  const visorDim = isDead && dp > 0.35;
   px(ctx, x - 9, y - 20, 2, 8, main);
   px(ctx, x - 7, y - 14, 3, 4, main);
   px(ctx, x + 7, y - 20, 2, 8, main);
@@ -312,12 +521,42 @@ export function drawRiderSprite(
   px(ctx, x - 2, y - 12, 4, 8, main);
   px(ctx, x - 8, y - 10, 2, 6, shade);
   px(ctx, x + 6, y - 10, 2, 6, shade);
-  px(ctx, x - 6, y - 7, 5, 4, flashWhite ? '#FFFFFF' : p.visor);
-  px(ctx, x + 1, y - 7, 5, 4, flashWhite ? '#FFFFFF' : p.visor);
-  px(ctx, x + 2, y - 6, 2, 1, p.visorGlow);
-  px(ctx, x - 5, y - 6, 2, 1, p.visorGlow);
+  px(ctx, x - 6, y - 7, 5, 4, visorDim ? '#3F3F46' : flashWhite ? '#FFFFFF' : p.visor);
+  px(ctx, x + 1, y - 7, 5, 4, visorDim ? '#3F3F46' : flashWhite ? '#FFFFFF' : p.visor);
+  if (!visorDim) {
+    px(ctx, x + 2, y - 6, 2, 1, p.visorGlow);
+    px(ctx, x - 5, y - 6, 2, 1, p.visorGlow);
+  } else {
+    // Cracked dark visor lines!
+    px(ctx, x - 4, y - 7, 1, 3, '#18181B');
+    px(ctx, x + 3, y - 6, 1, 3, '#18181B');
+  }
 
-  if (options.guard) {
+  ctx.restore();
+
+  // Rising static smoke & warning sparks during death collapse!
+  if (isDead && dp > 0.1) {
+    for (let s = 0; s < 3; s++) {
+      const puffT = (time * 1.4 + s * 0.45) % 1;
+      ctx.globalAlpha = (1 - puffT) * 0.65;
+      px(
+        ctx,
+        x - 16 + s * 9 + Math.sin(time * 4 + s) * 2,
+        baseY + 28 - puffT * 24,
+        4 + puffT * 3,
+        4,
+        s % 2 === 0 ? '#71717A' : '#EF4444'
+      );
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Front layer of active Aura skill (crackling bolts / swirling ribbons in front!)
+  if (options.aura && !isDead) {
+    drawRiderAura(ctx, x, y, options.aura, time, 'front');
+  }
+
+  if (options.guard && !isDead) {
     ctx.globalAlpha = 0.55;
     px(ctx, x + 18, y - 14, 4, 48, '#38BDF8');
     px(ctx, x + 20, y - 10, 2, 40, '#E0F2FE');
@@ -581,6 +820,97 @@ export function drawMonsterSprite(
       px(ctx, -7, -16, 2, 2, '#DC2626');
       px(ctx, -4, -4, 8, 11, acc); // belly plates
     }
+  } else if (species.kind === 'humanoid_slime') {
+    // Slimy Humanoid Ooze Knight with dripping pauldrons & gelatinous blade!
+    const drip = Math.round(Math.sin(time * 8) * 2);
+    px(ctx, -10, -18, 20, 14, c(pri)); // jelly helm
+    px(ctx, -14, -4, 28, 18, c(pri)); // broad ooze torso
+    px(ctx, -16, -2 + drip, 6, 10, c(sec)); // dripping shoulders
+    px(ctx, 10, -2 - drip, 6, 12, c(sec));
+    px(ctx, -9, 14, 6, 10, c(sec)); // legs
+    px(ctx, 3, 14, 6, 10, c(sec));
+    // Ooze spear/sword facing left
+    px(ctx, -20, -14, 4, 26, c(acc));
+    px(ctx, -22, -16, 8, 5, c(pri));
+    if (!options.silhouette) {
+      px(ctx, -6, -12, 4, 4, '#FFFFFF');
+      px(ctx, 2, -12, 4, 4, '#FFFFFF');
+      px(ctx, -5, -11, 2, 2, '#18181B');
+      px(ctx, 3, -11, 2, 2, '#18181B');
+      px(ctx, -3, 2, 6, 6, acc); // bubble core
+    }
+  } else if (species.kind === 'humanoid_ghost') {
+    // Ghost Humanoid — tall hooded spectral reaper with floating tattered cloak & lantern!
+    const sway = Math.round(Math.sin(time * 5.5) * 3);
+    ctx.translate(0, sway - 4);
+    px(ctx, -11, -24, 22, 16, c('#1E1B4B')); // deep hood
+    px(ctx, -8, -28, 16, 6, c('#312E81')); // pointed cowl
+    px(ctx, -13, -8, 26, 24, c(sec)); // tattered robe
+    px(ctx, -15, 16, 6, 8, c(pri)); // wispy bottom tears
+    px(ctx, -5, 16, 6, 10, c(pri));
+    px(ctx, 5, 16, 6, 7, c(pri));
+    // Floating spirit lantern scythe
+    px(ctx, -21, -20, 3, 38, c('#CBD5E1'));
+    px(ctx, -26, -20, 12, 4, c(acc));
+    if (!options.silhouette) {
+      px(ctx, -7, -18, 14, 8, '#020617'); // void face
+      px(ctx, -5, -15, 3, 3, acc); // blazing eyes
+      px(ctx, 2, -15, 3, 3, acc);
+    }
+  } else if (species.kind === 'humanoid_elemental') {
+    // Elemental Humanoid Avatar with orbiting crystal shards!
+    const orb = time * 4;
+    px(ctx, -10, -24, 20, 13, c(pri)); // crowned head
+    px(ctx, -12, -29, 4, 6, c(acc));
+    px(ctx, 8, -29, 4, 6, c(acc));
+    px(ctx, -12, -10, 24, 22, c(sec)); // armored chest
+    px(ctx, -18, -6, 6, 14, c(pri)); // gauntlets
+    px(ctx, 12, -6, 6, 14, c(pri));
+    px(ctx, -8, 12, 6, 12, c(pri));
+    px(ctx, 2, 12, 6, 12, c(pri));
+    // Orbiting elemental diamonds
+    px(ctx, Math.round(Math.cos(orb) * 20), Math.round(-6 + Math.sin(orb) * 10), 4, 4, c(acc));
+    px(ctx, Math.round(Math.cos(orb + Math.PI) * 20), Math.round(-6 + Math.sin(orb + Math.PI) * 10), 4, 4, c('#FFFFFF'));
+    if (!options.silhouette) {
+      px(ctx, -6, -19, 12, 3, '#FEF08A'); // radiant visor
+      px(ctx, -5, -4, 10, 8, '#0F172A');
+      px(ctx, -3, -2, 6, 4, acc); // core crystal
+    }
+  } else if (species.kind === 'another_rider') {
+    // "Another Rider" — twisted Kamen Rider rival with asymmetrical jagged horns & evil visor!
+    const wave = Math.round(Math.sin(time * 9) * 2.5);
+    // Ripped dark rival cape/scarf
+    px(ctx, 10, -8 + wave * 0.4, 14, 5, c('#7F1D1D'));
+    px(ctx, 18, -5 + wave, 10, 4, c('#450A0A'));
+    // Asymmetrical twisted horns
+    px(ctx, -9, -31, 4, 13, c('#A855F7'));
+    px(ctx, 6, -27, 3, 9, c('#FACC15'));
+    // Helmet
+    px(ctx, -9, -19, 18, 14, c('#18181B'));
+    px(ctx, -7, -21, 14, 3, c(pri));
+    // Dark jagged shoulder armor
+    px(ctx, -17, -6, 10, 8, c('#27272A'));
+    px(ctx, 7, -6, 10, 8, c(pri));
+    // Torso + cracked belt
+    px(ctx, -10, -4, 20, 17, c('#09090B'));
+    px(ctx, -6, -2, 12, 8, c(sec));
+    px(ctx, -10, 10, 20, 4, c('#7F1D1D')); // scarred driver belt
+    px(ctx, -4, 9, 8, 6, c('#A855F7'));
+    // Legs
+    px(ctx, -8, 14, 6, 11, c('#18181B'));
+    px(ctx, 2, 14, 6, 11, c('#18181B'));
+    px(ctx, -9, 22, 8, 4, c('#27272A'));
+    px(ctx, 1, 22, 8, 4, c('#27272A'));
+    // Jagged dark sword facing left!
+    px(ctx, -20, -16, 4, 24, c('#EF4444'));
+    px(ctx, -22, 6, 8, 3, c('#FACC15'));
+    if (!options.silhouette) {
+      // Sinister glowing eyes
+      px(ctx, -6, -13, 5, 4, '#EF4444');
+      px(ctx, 1, -13, 5, 4, '#A855F7');
+      px(ctx, -4, -12, 2, 1, '#FEF08A');
+      px(ctx, 3, -12, 2, 1, '#FFFFFF');
+    }
   } else {
     // Kanji Shogun (final boss!)
     px(ctx, -20, -32, 7, 11, c('#FDE047'));
@@ -754,13 +1084,15 @@ export function renderBattleScene(ctx: CanvasRenderingContext2D, state: BattleSc
 
   drawStageBackground(ctx, state.stage, state.time);
 
-  // Draw Rider hero
+  // Draw Rider hero with death collapse & permanent-until-wave-end Aura!
   drawRiderSprite(ctx, 56, 58, state.skin, state.weapon, state.time, {
     hurt: state.riderHurt > 0,
     guard: state.riderGuard,
     lunge: state.riderLunge,
     lungeTargetX: state.riderLungeX,
     defeated: state.riderDefeated,
+    deathProgress: state.riderDeathProgress,
+    aura: state.activeAura,
   });
 
   // Sort enemies back-to-front by Y for crisp JRPG depth overlap

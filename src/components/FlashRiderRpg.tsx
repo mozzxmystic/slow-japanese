@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   BookOpen,
-  Coins,
-  Hammer,
   Map as MapIcon,
   Mic,
   MicOff,
@@ -20,32 +18,26 @@ import type { CourseItem, JlptLevel } from '../types/lms';
 import {
   BOSS_STAGES,
   DEFAULT_RPG_SAVE,
-  ITEM_BY_ID,
   MONSTER_ROSTER,
   RIDER_AURAS,
   RIDER_SKILLS,
   RIDER_SKINS,
   RIDER_WEAPONS,
-  canAffordRecipe,
   countCourseProgress,
   getBossSpecies,
-  getUpgradeCost,
   isAuraUnlocked,
   isSkillUnlocked,
   isSkinUnlocked,
   isWeaponUnlocked,
   loadRpgSave,
   persistRpgSave,
-  rollBattleLoot,
   shuffleWaveEnemies,
   xpNeededForLevel,
-  type AuraId,
   type BattlePrompt,
   type BossStage,
   type MonsterSpecies,
   type RiderAura,
   type RiderSkill,
-  type RiderWeapon,
   type RpgSaveData,
 } from '../data/riderRpgData';
 import { buildStagePrompt, preloadTierLibrary } from '../utils/rpgPromptPool';
@@ -64,12 +56,10 @@ import { playRpgSfx } from '../utils/rpgAudio';
 import { speakJapanese } from '../utils/japanese';
 import { RpgWorldMap } from './RpgWorldMap';
 import { RpgCodex } from './RpgCodex';
-import { RpgBlacksmith } from './RpgBlacksmith';
 
 type RpgScreen =
   | 'title'
   | 'map'
-  | 'forge'
   | 'bestiary'
   | 'glossary'
   | 'armory'
@@ -213,11 +203,10 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
   const [turn, setTurn] = useState<'player' | 'prompt' | 'anim' | 'enemy'>('player');
   const [battleLog, setBattleLog] = useState('Pick an action or speak a command!');
   const [commandTab, setCommandTab] = useState<'main' | 'skills'>('main');
+  const [selectedUltId, setSelectedUltId] = useState<string>('ult-kamehame');
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [timeLeftMs, setTimeLeftMs] = useState<number>(PROMPT_DURATION_MS);
   const [lastAnswerNote, setLastAnswerNote] = useState<{ text: string; ok: boolean } | null>(null);
-  const [lootSummary, setLootSummary] = useState<Record<string, number>>({});
-  const [goldEarned, setGoldEarned] = useState(0);
   const [xpEarned, setXpEarned] = useState(0);
   const [leveledUp, setLeveledUp] = useState(false);
   const [waveBanner, setWaveBanner] = useState<string | null>(null);
@@ -337,48 +326,6 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     });
   }, []);
 
-  // Blacksmith handlers
-  const handleCraftWeapon = (weapon: RiderWeapon) => {
-    if (!weapon.recipe) return;
-    setSave((prev) => {
-      if (prev.craftedWeapons.includes(weapon.id) || !canAffordRecipe(prev, weapon.recipe!)) {
-        return prev;
-      }
-      const nextInv = { ...prev.inventory };
-      for (const [matId, need] of Object.entries(weapon.recipe!.materials)) {
-        nextInv[matId] = Math.max(0, (nextInv[matId] || 0) - need);
-      }
-      return {
-        ...prev,
-        gold: prev.gold - weapon.recipe!.gold,
-        inventory: nextInv,
-        craftedWeapons: [...prev.craftedWeapons, weapon.id],
-        equippedWeaponId: weapon.id,
-      };
-    });
-    playRpgSfx('henshin', muted);
-  };
-
-  const handleUpgradeWeapon = (weaponId: string) => {
-    setSave((prev) => {
-      const cur = prev.weaponUpgrades[weaponId] || 0;
-      if (cur >= 5) return prev;
-      const cost = getUpgradeCost(weaponId, cur);
-      if (!canAffordRecipe(prev, cost)) return prev;
-      const nextInv = { ...prev.inventory };
-      for (const [matId, need] of Object.entries(cost.materials)) {
-        nextInv[matId] = Math.max(0, (nextInv[matId] || 0) - need);
-      }
-      return {
-        ...prev,
-        gold: prev.gold - cost.gold,
-        inventory: nextInv,
-        weaponUpgrades: { ...prev.weaponUpgrades, [weaponId]: cur + 1 },
-      };
-    });
-    playRpgSfx('crit', muted);
-  };
-
   // Preview canvas loop
   useEffect(() => {
     if (!isVisible || (screen !== 'title' && screen !== 'armory')) return;
@@ -492,7 +439,6 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     setCommandTab('main');
     setPendingAction(null);
     setLastAnswerNote(null);
-    setLootSummary({});
     setLeveledUp(false);
 
     const s = sceneRef.current;
@@ -505,6 +451,9 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     s.riderDefeated = false;
     s.riderDeathProgress = 0;
     s.activeAura = null;
+    s.fx = null;
+    s.shake = 0;
+    s.flash = 0;
     s.particles = [];
     s.popups = [];
 
@@ -530,28 +479,18 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     stage: BossStage,
     waveNumber: number,
     defeatedSpecies: MonsterSpecies[],
-    finalCombo: number
+    finalCombo: number,
+    delayMs = 820
   ) => {
     playRpgSfx('victory', muted);
     const isBossWave = waveNumber >= stage.totalWaves;
-    const loot = rollBattleLoot(stage, defeatedSpecies, isBossWave);
-    const gEarned = isBossWave
-      ? stage.goldReward
-      : Math.round(stage.goldReward * 0.45 + defeatedSpecies.length * 6);
     const xEarned = isBossWave
       ? stage.xpReward
       : Math.round(stage.xpReward * 0.45 + defeatedSpecies.length * 10);
 
-    setLootSummary(loot);
-    setGoldEarned(gEarned);
     setXpEarned(xEarned);
 
     setSave((prev) => {
-      const nextInv = { ...prev.inventory };
-      for (const [id, qty] of Object.entries(loot)) {
-        nextInv[id] = (nextInv[id] || 0) + qty;
-      }
-
       let nextXp = prev.xp + xEarned;
       let nextLv = prev.level;
       let didLv = false;
@@ -572,22 +511,11 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         ? 1
         : Math.min(stage.totalWaves, Math.max(curProg, waveNumber + 1));
 
-      // Bait Reward: Clear ANY wave on Hiragana stage → unlock static Dual Kana Edge!
-      const earnedTrialDual = stage.promptMode === 'hiragana' && !prev.unlockedTrialDual;
-      if (earnedTrialDual) setUnlockedBaitBanner(true);
-
       return {
         ...prev,
         level: nextLv,
         xp: nextXp,
-        gold: prev.gold + gEarned,
-        inventory: nextInv,
         clearedStages: nextCleared,
-        unlockedTrialDual: prev.unlockedTrialDual || earnedTrialDual,
-        equippedWeaponId:
-          earnedTrialDual && prev.equippedWeaponId === 'starter-fist'
-            ? 'hiragana-trial-dual'
-            : prev.equippedWeaponId,
         areaWaveProgress: { ...prev.areaWaveProgress, [stage.id]: nextWaveNum },
         bestCombo: Math.max(prev.bestCombo, finalCombo),
         totalWins: prev.totalWins + 1,
@@ -596,7 +524,12 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
 
     onLogStudyMinutes?.(3);
     onSaveHighScore?.(stage.id * 30 + waveNumber * 20 + finalCombo * 15);
-    schedule(() => setScreen('victory'), 820);
+    schedule(() => {
+      sceneRef.current.fx = null;
+      sceneRef.current.shake = 0;
+      sceneRef.current.flash = 0;
+      setScreen('victory');
+    }, delayMs);
   };
 
   const runEnemyTeamTurn = useCallback(
@@ -833,7 +766,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       const nextCombo = combo + 1;
       setCombo(nextCombo);
       const auraOn = auraActiveRef.current;
-      const critMult = 1.55 + activeWeapon.critBonus + (auraOn ? equippedAura.critBonus : 0);
+      const critMult = 1.25 + activeWeapon.critBonus * 0.6 + (auraOn ? equippedAura.critBonus : 0);
       const auraAtkMult = auraOn ? equippedAura.atkMult : 1;
       const auraSkillMult = auraOn ? equippedAura.skillMult : 1;
       const effectiveAtk = Math.round(computedAtk * auraAtkMult);
@@ -876,15 +809,15 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
 
       s.riderLunge = 1;
       s.riderLungeX = primaryTarget.x;
-      s.shake = 1.1;
-      s.flash = 0.42;
+      s.shake = 1.0;
+      s.flash = 0.36;
 
       if (pendingAction.kind === 'basic') {
         const isDual =
           activeWeapon.mode === 'dual' ||
           activeWeapon.mode === 'thunder' ||
           activeWeapon.mode === 'bait_dual';
-        const dmg = Math.round(effectiveAtk * critMult * (isDual ? 1.18 : 1));
+        const dmg = Math.round(effectiveAtk * critMult * (isDual ? 1.12 : 1));
         s.flashColor = isDual ? '#38BDF8' : '#FFD21E';
         s.fx = {
           element: isDual ? 'dual' : 'slash',
@@ -907,7 +840,54 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         setRiderSp((sp) => Math.max(0, sp - sk.spCost + (auraOn ? equippedAura.spRegenBonus : 0)));
         s.flashColor = sk.accent;
 
-        if (sk.element === 'water' || sk.element === 'wind') {
+        if (sk.isCombo && sk.comboKind) {
+          s.shake = 1.45;
+          s.flash = 0.5;
+          s.fx = {
+            element: sk.comboKind,
+            kanji: sk.kanji,
+            color: sk.color,
+            accent: sk.accent,
+            timer: 0.92,
+            duration: 0.92,
+            targets: living.map((e) => ({ x: e.x, y: e.y })),
+          };
+          for (const en of living) {
+            const weakMult = en.species.weakness === sk.element ? 1.32 : 1;
+            const dmg = Math.round(effectiveAtk * auraSkillMult * sk.power * critMult * weakMult);
+            applyHit(en, dmg, weakMult > 1 ? '#FFD21E' : sk.accent, true);
+            if (sk.comboKind === 'shinryu') {
+              en.rooted = true;
+            }
+            s.particles.push(
+              ...spawnParticles(
+                en.x,
+                en.y,
+                [sk.color, sk.secondaryColor || sk.accent, '#FFFFFF'],
+                12,
+                78
+              )
+            );
+          }
+          if (sk.comboKind === 'shinryu') {
+            nextRiderHp = Math.min(riderMaxHp, riderHp + 24);
+            setRiderHp(nextRiderHp);
+            setBattleLog(`${sk.kanji} ${sk.name}! Rooted all ${living.length} foes & +24 HP!`);
+          } else {
+            setBattleLog(`COMBO ${sk.kanji} ${sk.name}! Swept all ${living.length} foes!`);
+          }
+          playRpgSfx(
+            sk.comboKind === 'enpuu'
+              ? 'fire'
+              : sk.comboKind === 'raiu'
+              ? 'lightning'
+              : sk.comboKind === 'shinryu'
+              ? 'wood'
+              : 'water',
+            muted
+          );
+          playRpgSfx('crit', muted);
+        } else if (sk.element === 'water' || sk.element === 'wind') {
           s.fx = {
             element: sk.element,
             kanji: sk.kanji,
@@ -918,10 +898,8 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
             targets: living.map((e) => ({ x: e.x, y: e.y })),
           };
           for (const en of living) {
-            const weakMult = sk.element === en.species.weakness ? 1.4 : 1;
-            const dmg = Math.round(
-              effectiveAtk * auraSkillMult * sk.power * (sk.element === 'wind' ? 1.25 : 0.94) * critMult * weakMult
-            );
+            const weakMult = sk.element === en.species.weakness ? 1.32 : 1;
+            const dmg = Math.round(effectiveAtk * auraSkillMult * sk.power * critMult * weakMult);
             applyHit(en, dmg, weakMult > 1 ? '#FFD21E' : sk.accent, true);
           }
           setBattleLog(`${sk.kanji} ${sk.name}! Swept ALL ${living.length} foes!`);
@@ -931,8 +909,13 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
             const alive = s.enemies.filter((e) => !e.defeated);
             if (alive.length === 0) break;
             const pick = alive[h % alive.length];
-            const weakMult = pick.species.weakness === 'river' ? 1.4 : 1;
-            applyHit(pick, Math.round(computedAtk * sk.power * critMult * weakMult), '#93C5FD', true);
+            const weakMult = pick.species.weakness === 'river' ? 1.32 : 1;
+            applyHit(
+              pick,
+              Math.round(effectiveAtk * auraSkillMult * sk.power * 0.62 * critMult * weakMult),
+              '#93C5FD',
+              true
+            );
             hitTargets.push({ x: pick.x, y: pick.y });
           }
           s.fx = {
@@ -946,11 +929,11 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
           };
           setBattleLog('川 River Rush! 3 rushing current strikes!');
         } else if (sk.element === 'fire') {
-          const weakMain = primaryTarget.species.weakness === 'fire' ? 1.4 : 1;
-          const mainDmg = Math.round(computedAtk * sk.power * critMult * weakMain);
+          const weakMain = primaryTarget.species.weakness === 'fire' ? 1.32 : 1;
+          const mainDmg = Math.round(effectiveAtk * auraSkillMult * sk.power * critMult * weakMain);
           applyHit(primaryTarget, mainDmg, '#FEF08A', true);
           for (const sp of living.filter((e) => e.uid !== primaryTarget.uid)) {
-            applyHit(sp, Math.round(mainDmg * 0.48), '#FB923C', false);
+            applyHit(sp, Math.round(mainDmg * 0.45), '#FB923C', false);
           }
           s.fx = {
             element: 'fire',
@@ -963,8 +946,8 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
           };
           setBattleLog(`火 Flame Slash! ${mainDmg} DMG + ember splash!`);
         } else {
-          const weakMult = primaryTarget.species.weakness === 'wood' ? 1.4 : 1;
-          const dmg = Math.round(computedAtk * sk.power * critMult * weakMult);
+          const weakMult = primaryTarget.species.weakness === 'wood' ? 1.32 : 1;
+          const dmg = Math.round(effectiveAtk * auraSkillMult * sk.power * critMult * weakMult);
           primaryTarget.rooted = true;
           applyHit(primaryTarget, dmg, '#86EFAC', true);
           nextRiderHp = Math.min(riderMaxHp, riderHp + 20);
@@ -980,44 +963,68 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
           };
           setBattleLog(`木 Root Bind! ${dmg} DMG · rooted foe & +20 HP!`);
         }
-        playRpgSfx(
-          sk.element === 'fire'
-            ? 'fire'
-            : sk.element === 'water'
-            ? 'water'
-            : sk.element === 'river'
-            ? 'river'
-            : sk.element === 'wood'
-            ? 'wood'
-            : 'wind',
-          muted
-        );
+        if (!sk.isCombo) {
+          playRpgSfx(
+            sk.element === 'fire'
+              ? 'fire'
+              : sk.element === 'water'
+              ? 'water'
+              : sk.element === 'river'
+              ? 'river'
+              : sk.element === 'wood'
+              ? 'wood'
+              : 'wind',
+            muted
+          );
+        }
         setGauge((g) => Math.min(100, g + 26));
       } else if (pendingAction.kind === 'exclusive') {
+        const ult =
+          pendingAction.skill ||
+          RIDER_SKILLS.find((x) => x.id === selectedUltId) ||
+          RIDER_SKILLS.find((x) => x.id === 'skill-exclusive-nbolt')!;
+        const kind = ult.ultimateKind || 'exclusive';
         setGauge(0);
-        setRiderSp((sp) => Math.max(0, sp - 20));
-        s.shake = 2.0;
-        s.flash = 0.7;
-        s.flashColor = '#FEF08A';
+        setRiderSp((sp) => Math.max(0, sp - 16));
+        s.shake = 1.95;
+        s.flash = 0.65;
+        s.flashColor = ult.accent;
         s.fx = {
-          element: 'exclusive',
-          kanji: '雷極',
-          color: '#DC2626',
-          accent: '#FFD21E',
-          timer: 1.35,
-          duration: 1.35,
+          element: kind,
+          kanji: ult.kanji,
+          color: ult.color,
+          accent: ult.accent,
+          timer: 1.45,
+          duration: 1.45,
           targets: living.map((e) => ({ x: e.x, y: e.y })),
         };
         for (const en of living) {
-          const dmg = Math.round(
-            computedAtk * 3.25 * critMult * (en.species.weakness === 'lightning' ? 1.5 : 1.1)
+          const weakBoost =
+            ult.element !== 'none' && en.species.weakness === ult.element ? 1.32 : 1.0;
+          const dmg = Math.round(effectiveAtk * auraSkillMult * ult.power * critMult * weakBoost);
+          applyHit(en, dmg, ult.accent, true);
+          s.particles.push(
+            ...spawnParticles(
+              en.x,
+              en.y,
+              [ult.color, ult.secondaryColor || ult.accent, '#FFFFFF'],
+              18,
+              95
+            )
           );
-          applyHit(en, dmg, '#FFD21E', true);
-          s.particles.push(...spawnParticles(en.x, en.y, ['#FFD21E', '#EF4444', '#FFFFFF'], 22, 105));
         }
-        playRpgSfx('lightning', muted);
+        playRpgSfx(
+          ult.element === 'fire'
+            ? 'fire'
+            : ult.element === 'water'
+            ? 'water'
+            : ult.element === 'wind'
+            ? 'wind'
+            : 'lightning',
+          muted
+        );
         playRpgSfx('crit', muted);
-        setBattleLog('EXCLUSIVE!! 雷極 N-BOLT OVERDRIVE!!');
+        setBattleLog(`OVERDRIVE!! ${ult.kanji} ${ult.name.toUpperCase()}!!`);
       } else {
         setGauge(0);
         s.flashColor = '#FEF08A';
@@ -1030,7 +1037,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
           duration: 0.75,
           targets: [{ x: primaryTarget.x, y: primaryTarget.y }],
         };
-        const dmg = Math.round(computedAtk * 2.15 * critMult);
+        const dmg = Math.round(effectiveAtk * auraSkillMult * 1.75 * critMult);
         applyHit(primaryTarget, dmg, '#FFD21E', true);
         playRpgSfx('lightning', muted);
         setBattleLog(`Spark Kick! ${dmg} DMG!`);
@@ -1045,13 +1052,19 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       setCommandTab('main');
       setTurn('anim');
 
-      const waitMs = pendingAction.kind === 'exclusive' ? 1400 : 800;
+      const waitMs =
+        pendingAction.kind === 'exclusive'
+          ? 1620
+          : pendingAction.skill?.isCombo
+          ? 1050
+          : 820;
       if (remaining.length === 0) {
         finishSingleWaveVictory(
           activeStage,
           wave,
           s.enemies.map((e) => e.species),
-          nextCombo
+          nextCombo,
+          waitMs
         );
       } else {
         schedule(() => runEnemyTeamTurn(nextRiderHp, false), waitMs);
@@ -1078,6 +1091,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       runEnemyTeamTurn,
       schedule,
       selectedUid,
+      selectedUltId,
       turn,
       wave,
     ]
@@ -1103,23 +1117,34 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       const castSkillById = (id: string) => {
         const sk = RIDER_SKILLS.find((s) => s.id === id);
         if (!sk) return;
-        if (!isSkillUnlocked(sk, courseProg)) {
-          setBattleLog(`Voice heard "${raw}" — unlock ${sk.kanji} in Courses first!`);
-          return;
-        }
+        if (sk.isExclusive) setSelectedUltId(sk.id);
         triggerActionPrompt(sk.isExclusive ? 'exclusive' : 'skill', sk);
       };
 
-      if (/kawa|かわ|川|river/.test(text)) castSkillById('skill-kawa');
+      if (/yami|やみ|闇|dark|eclipse|kegelapan/.test(text)) castSkillById('ult-darkness');
+      else if (/tsuki|つき|月|moon|sabit/.test(text)) castSkillById('ult-moon');
+      else if (/taiyou|たいよう|日輪|sun|matahari|solar/.test(text)) castSkillById('ult-sun');
+      else if (/honoo|ほのお|炎呼|flame breath|nafas api/.test(text)) castSkillById('ult-flame-breath');
+      else if (/raikoku|らいこく|雷呼|thunder breath|nafas petir/.test(text)) castSkillById('ult-thunder-breath');
+      else if (/senkou|せんこう|閃呼|flash breath|nafas kilat/.test(text)) castSkillById('ult-flash-breath');
+      else if (/kosei|こせい|個性|quirk|smash/.test(text)) castSkillById('ult-quirk');
+      else if (/kame|かめ|亀波|wave beam/.test(text)) castSkillById('ult-kamehame');
+      else if (/meteor|ryuusei|りゅうせい|星墜|bintang/.test(text)) castSkillById('ult-meteor');
+      else if (/hyouryuu|ひょうりゅう|氷龍|ice|frost|blizzard/.test(text)) castSkillById('ult-ice');
+      else if (/enpuu|えんぷう|炎風|inferno|gale/.test(text)) castSkillById('skill-combo-enpuu');
+      else if (/raiu|らいう|嵐雷|storm/.test(text)) castSkillById('skill-combo-raiu');
+      else if (/shinryu|しんりゅう|森川|verdant|bloom/.test(text)) castSkillById('skill-combo-shinryu');
+      else if (/jouki|じょうき|蒸気|steam|mirage/.test(text)) castSkillById('skill-combo-jouki');
+      else if (/kawa|かわ|川|river/.test(text)) castSkillById('skill-kawa');
       else if (/mizu|みず|水|water/.test(text)) castSkillById('skill-mizu');
       else if (/kaze|かぜ|風|wind/.test(text)) castSkillById('skill-kaze');
       else if (/(^|\s)hi(\s|$)|ひ|火|fire|flame/.test(text)) castSkillById('skill-hi');
       else if (/(^|\s)ki(\s|$)|き|木|wood|tree/.test(text)) castSkillById('skill-ki');
       else if (/ikazuchi|いかずち|雷|thunder|bolt|overdrive|den/.test(text)) {
         if (gauge >= 100) {
-          triggerActionPrompt(courseProg.exclusiveUnlocked ? 'exclusive' : 'ultimate');
+          triggerActionPrompt('exclusive');
         } else {
-          setBattleLog(`Belt ${gauge}% — need 100% for N-Bolt!`);
+          setBattleLog(`Belt ${gauge}% — need 100% for Overdrive!`);
         }
       } else if (/aura|オーラ|super|power up|henshin/.test(text)) handleActivateAura();
       else if (/guard|defend|block|まも|ガード/.test(text)) handleGuard();
@@ -1127,7 +1152,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         triggerActionPrompt('basic');
       }
     },
-    [courseProg, gauge, handleActivateAura, handleGuard, pendingAction, resolvePlayerAnswer, triggerActionPrompt, turn]
+    [gauge, handleActivateAura, handleGuard, pendingAction, resolvePlayerAnswer, triggerActionPrompt, turn]
   );
 
   const voiceHandlerRef = useRef(handleVoiceTranscript);
@@ -1219,8 +1244,11 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
   const discoveredCount = MONSTER_ROSTER.filter(
     (m) => save.encounteredMonsters.includes(m.id) || (save.defeatedCounts[m.id] || 0) > 0
   ).length;
-  const standardSkills = RIDER_SKILLS.filter((s) => !s.isExclusive);
-  const exclusiveSkill = RIDER_SKILLS.find((s) => s.isExclusive);
+  const standardSkills = RIDER_SKILLS.filter((s) => !s.isExclusive && !s.isCombo);
+  const comboSkills = RIDER_SKILLS.filter((s) => s.isCombo);
+  const ultimateSkills = RIDER_SKILLS.filter((s) => s.isExclusive);
+  const activeUlt =
+    ultimateSkills.find((s) => s.id === selectedUltId) || ultimateSkills[0];
 
   const headerBar = (
     <div className="space-y-2 pb-1">
@@ -1231,6 +1259,11 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               type="button"
               onClick={() => {
                 clearScheduledTimers();
+                sceneRef.current.fx = null;
+                sceneRef.current.particles = [];
+                sceneRef.current.popups = [];
+                sceneRef.current.shake = 0;
+                sceneRef.current.flash = 0;
                 setScreen(screen === 'battle' ? 'map' : 'title');
               }}
               aria-label="Back"
@@ -1244,7 +1277,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               FLASH RIDER 0→N1
             </div>
             <div className="text-[11px] text-zinc-500 tabular-nums truncate">
-              Lv.{save.level} · {save.gold}g · {save.clearedStages.length}/{BOSS_STAGES.length} cleared · Zukan {discoveredCount}/{MONSTER_ROSTER.length}
+              Lv.{save.level} · {save.clearedStages.length}/{BOSS_STAGES.length} cleared · Zukan {discoveredCount}/{MONSTER_ROSTER.length}
             </div>
           </div>
         </div>
@@ -1260,13 +1293,12 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       </div>
 
       {screen !== 'battle' && (
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-4 gap-1">
           {[
             { id: 'map' as const, label: 'Map', icon: <MapIcon className="w-3.5 h-3.5" /> },
-            { id: 'forge' as const, label: 'Forge', icon: <Hammer className="w-3.5 h-3.5" /> },
+            { id: 'armory' as const, label: 'Armory', icon: <Swords className="w-3.5 h-3.5" /> },
             { id: 'bestiary' as const, label: 'Book', icon: <BookOpen className="w-3.5 h-3.5" /> },
             { id: 'glossary' as const, label: 'Kanji', icon: <Sparkles className="w-3.5 h-3.5" /> },
-            { id: 'armory' as const, label: 'Armory', icon: <Swords className="w-3.5 h-3.5" /> },
           ].map((nav) => {
             const active = screen === nav.id;
             return (
@@ -1339,7 +1371,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
                   0 → N1 Odyssey
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed">
-                  <strong className="text-white">27 Islands · 135 Levels</strong> (Kana Isles → N5 → N4 → N3 → N2 → N1). Beat the <strong className="text-[#FFD21E]">3s timer</strong>, shout voice skills like <strong>&ldquo;KAWA!&rdquo;</strong>, and farm 54 relics!
+                  <strong className="text-white">27 Islands · 135 Levels</strong> (Kana → N5 → N1). All blades, armor, Auras, and <strong className="text-[#FFD21E]">Combinational Skills</strong> are unlocked and ready to play!
                 </p>
               </div>
             </div>
@@ -1361,36 +1393,34 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               type="button"
               onClick={() => {
                 playRpgSfx('select', muted);
-                setScreen('forge');
+                setScreen('armory');
               }}
               className="min-h-[46px] rounded-2xl bg-zinc-800 hover:bg-zinc-700 border-b-4 border-zinc-950 text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
             >
-              <Hammer className="w-4 h-4 text-[#FFD21E]" />
-              <span>Blacksmith Forge</span>
+              <Swords className="w-4 h-4 text-[#FFD21E]" />
+              <span>All Gear &amp; Auras</span>
             </button>
           </div>
         </div>
 
         <div className="rounded-3xl bg-white border border-zinc-200 p-3.5 space-y-2">
-          <div className="text-xs font-extrabold text-zinc-950">Course-Linked Unlocks</div>
+          <div className="text-xs font-extrabold text-zinc-950">Ready to Play Immediately</div>
           <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <div className={`rounded-xl p-2 border ${courseProg.hiraganaComplete ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-zinc-50 border-zinc-200 text-zinc-600'}`}>
-              <div className="font-extrabold">Hiragana Blade</div>
-              <div className="tabular-nums">{courseProg.hiraganaDone}/{courseProg.hiraganaTotal} lessons</div>
+            <div className="rounded-xl p-2 border bg-emerald-50 border-emerald-300 text-emerald-900">
+              <div className="font-extrabold">{RIDER_WEAPONS.length} Blades &amp; Weapons</div>
+              <div>All equipped &amp; swappable</div>
             </div>
-            <div className={`rounded-xl p-2 border ${courseProg.katakanaComplete ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-zinc-50 border-zinc-200 text-zinc-600'}`}>
-              <div className="font-extrabold">Katakana Edge</div>
-              <div className="tabular-nums">{courseProg.katakanaDone}/{courseProg.katakanaTotal} lessons</div>
+            <div className="rounded-xl p-2 border bg-amber-50 border-amber-300 text-amber-950">
+              <div className="font-extrabold">{RIDER_AURAS.length} Goku-Style Auras</div>
+              <div>10 colors · all battle</div>
             </div>
-            <div className={`rounded-xl p-2 border ${courseProg.n5Complete ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-zinc-50 border-zinc-200 text-zinc-600'}`}>
-              <div className="font-extrabold">N5 Skills (火水川木風)</div>
-              <div className="tabular-nums">
-                {courseProg.n5Total > 0 ? `${courseProg.n5Done}/${courseProg.n5Total} lessons` : 'Complete N5'}
-              </div>
+            <div className="rounded-xl p-2 border bg-sky-50 border-sky-300 text-sky-950">
+              <div className="font-extrabold">5 Elements + 4 Combos</div>
+              <div>炎風 · 嵐雷 · 森川 · 蒸気</div>
             </div>
-            <div className={`rounded-xl p-2 border ${courseProg.exclusiveUnlocked ? 'bg-amber-100 border-amber-400 text-amber-950' : 'bg-zinc-50 border-zinc-200 text-zinc-600'}`}>
-              <div className="font-extrabold">EX: 雷極 Overdrive</div>
-              <div>{courseProg.exclusiveUnlocked ? 'UNLOCKED!' : courseProg.examTaken ? 'Finish N5' : 'N5 + JLPT Exam'}</div>
+            <div className="rounded-xl p-2 border bg-rose-50 border-rose-300 text-rose-950">
+              <div className="font-extrabold">{ultimateSkills.length} Overdrive Themes</div>
+              <div>闇滅 · 月牙 · 日輪 · 亀波…</div>
             </div>
           </div>
         </div>
@@ -1404,26 +1434,6 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
       <div className="space-y-3 pb-4">
         {headerBar}
         <RpgWorldMap save={save} onStartStage={startWaveBattle} />
-      </div>
-    );
-  }
-
-  // BLACKSMITH FORGE & BAG
-  if (screen === 'forge') {
-    return (
-      <div className="space-y-3 pb-4">
-        {headerBar}
-        <RpgBlacksmith
-          save={save}
-          courseProg={courseProg}
-          onCraftWeapon={handleCraftWeapon}
-          onUpgradeWeapon={handleUpgradeWeapon}
-          onEquipWeapon={(id) => {
-            playRpgSfx('henshin', muted);
-            setSave((p) => ({ ...p, equippedWeaponId: id }));
-          }}
-          layoutMode={layoutMode}
-        />
       </div>
     );
   }
@@ -1470,9 +1480,9 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
         </div>
 
         <div className="space-y-2">
-          <h3 className="text-sm font-extrabold text-zinc-950">Weapons &amp; Blades</h3>
+          <h3 className="text-sm font-extrabold text-zinc-950">All Weapons &amp; Blades ({RIDER_WEAPONS.length})</h3>
           <div className={isMobile ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
-            {RIDER_WEAPONS.filter((w) => w.source !== 'forge' || save.craftedWeapons.includes(w.id)).map((w) => {
+            {RIDER_WEAPONS.map((w) => {
               const unlocked = isWeaponUnlocked(w, save, courseProg);
               const equipped = save.equippedWeaponId === w.id;
               const plus = save.weaponUpgrades[w.id] || 0;
@@ -1488,9 +1498,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
                   className={`text-left rounded-2xl border-2 p-3 flex items-center justify-between gap-2 ${
                     equipped
                       ? 'bg-[#FFFDF0] border-zinc-950'
-                      : unlocked
-                      ? 'bg-white border-zinc-200 hover:border-zinc-950'
-                      : 'bg-zinc-50 border-zinc-200 opacity-65'
+                      : 'bg-white border-zinc-200 hover:border-zinc-950'
                   }`}
                 >
                   <div className="min-w-0">
@@ -1499,7 +1507,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
                     </div>
                     <div className="text-[11px] text-zinc-600 mt-0.5 line-clamp-1">{w.subtitle}</div>
                     <div className="text-[10px] font-bold text-amber-700 mt-1 tabular-nums">
-                      {unlocked ? `+${w.atkBonus + plus * 4} ATK` : `Unlock: ${w.unlockHint}`}
+                      +{w.atkBonus + plus * 4} ATK
                     </div>
                   </div>
                   {equipped && (
@@ -1511,14 +1519,6 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               );
             })}
           </div>
-          <button
-            type="button"
-            onClick={() => setScreen('forge')}
-            className="w-full py-2.5 rounded-2xl bg-zinc-100 hover:bg-zinc-200 text-xs font-extrabold text-zinc-900 flex items-center justify-center gap-1.5"
-          >
-            <Hammer className="w-3.5 h-3.5" />
-            <span>Smith 12 more weapons at Blacksmith Forge →</span>
-          </button>
         </div>
 
         <div className="space-y-2">
@@ -1597,7 +1597,7 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
                     <div className="font-extrabold text-xs text-zinc-950 truncate">{au.name}</div>
                     <div className="text-[10px] text-zinc-600 line-clamp-1">{au.subtitle}</div>
                     <div className="text-[10px] font-bold text-amber-700 mt-0.5">
-                      {unlocked ? (equipped ? 'Equipped (Yellow unlocked first!)' : 'Tap to equip') : au.unlockHint}
+                      {equipped ? 'Equipped' : 'Tap to equip'}
                     </div>
                   </div>
                 </button>
@@ -1642,13 +1642,12 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
     );
   }
 
-  // VICTORY / DEFEAT (Always replayable to grind relics!)
+  // VICTORY / DEFEAT
   if (screen === 'victory' || screen === 'defeat') {
     const won = screen === 'victory';
     const isBossWave = wave >= activeStage.totalWaves;
     const nextWave = wave + 1;
     const nextStage = BOSS_STAGES.find((s) => s.id === activeStage.id + 1);
-    const lootEntries = Object.entries(lootSummary);
 
     return (
       <div className="space-y-4 pb-6">
@@ -1660,42 +1659,17 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
           </div>
           <div className="text-xs sm:text-sm text-zinc-300">
             {won
-              ? `+${xpEarned} XP · +${goldEarned}g${leveledUp ? ` · LEVEL UP to Lv.${save.level}!` : ''}`
-              : `Knocked out on ${activeStage.name} W${wave}. Grind earlier waves or smith stronger blades!`}
+              ? `+${xpEarned} XP${leveledUp ? ` · LEVEL UP to Lv.${save.level}!` : ''}`
+              : `Knocked out on ${activeStage.name} W${wave}. Swap gear or activate your Aura and try again!`}
           </div>
 
           {won && unlockedBaitBanner && (
             <div className="rounded-2xl bg-[#FFD21E] border-2 border-white p-3 text-zinc-950 text-center space-y-0.5">
               <div style={pixelFont} className="text-xs font-bold">
-                NEW DUAL BLADES UNLOCKED!
+                STAGE CLEARED!
               </div>
               <div className="text-[11px] font-extrabold">
-                Twin Kana Edge equipped (static)! Complete Courses &amp; Forge to awaken animated blades!
-              </div>
-            </div>
-          )}
-
-          {won && lootEntries.length > 0 && (
-            <div className="rounded-2xl bg-zinc-900 border border-[#FFD21E]/40 p-3 space-y-1.5 text-left">
-              <div className="text-[11px] font-extrabold text-[#FFD21E] flex items-center gap-1.5">
-                <Coins className="w-3.5 h-3.5" />
-                <span>Dropped Relics, Stones &amp; Scrolls</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {lootEntries.map(([id, qty]) => {
-                  const it = ITEM_BY_ID[id];
-                  return (
-                    <span
-                      key={id}
-                      className="px-2 py-1 rounded-lg bg-zinc-800 border border-zinc-700 text-[11px] font-bold text-white inline-flex items-center gap-1"
-                    >
-                      <span style={{ color: it?.color || '#FFD21E' }}>{it?.glyph || '◆'}</span>
-                      <span>
-                        {it?.name || id} ×{qty}
-                      </span>
-                    </span>
-                  );
-                })}
+                All blades, forms, Auras, and combo skills are ready in the Armory!
               </div>
             </div>
           )}
@@ -1736,13 +1710,13 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               className="min-h-[46px] rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs flex items-center justify-center gap-1.5"
             >
               <RotateCcw className="w-4 h-4 text-[#FFD21E]" />
-              <span>Farm Wave {wave}</span>
+              <span>Replay Wave {wave}</span>
             </button>
           </div>
 
           <div className="flex items-center justify-center gap-4 text-xs">
-            <button type="button" onClick={() => setScreen('forge')} className="text-[#FFD21E] font-bold hover:underline">
-              Blacksmith Forge
+            <button type="button" onClick={() => setScreen('armory')} className="text-[#FFD21E] font-bold hover:underline">
+              Armory &amp; Auras
             </button>
             <button type="button" onClick={() => setScreen('map')} className="text-zinc-400 hover:text-white underline">
               World Map
@@ -1975,10 +1949,10 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               >
                 <span className="flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4" />
-                  <span>N5 Skills</span>
+                  <span>Skills &amp; Combos</span>
                 </span>
                 <span className="text-[10px] font-bold text-sky-700">
-                  {courseProg.n5Complete ? '火水川木風 Ready!' : 'Complete N5'}
+                  5 Elements + 4 Fusions!
                 </span>
               </button>
 
@@ -1995,24 +1969,16 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               <button
                 type="button"
                 disabled={turn !== 'player' || gauge < 100}
-                onClick={() =>
-                  triggerActionPrompt(courseProg.exclusiveUnlocked ? 'exclusive' : 'ultimate')
-                }
+                onClick={() => triggerActionPrompt('exclusive', activeUlt)}
                 className={`min-h-[46px] rounded-2xl border-2 border-b-4 font-extrabold text-xs flex items-center justify-center gap-1.5 active:translate-y-[1px] ${
                   gauge >= 100
-                    ? courseProg.exclusiveUnlocked
-                      ? 'bg-rose-600 border-[#FFD21E] text-[#FFD21E] hover:bg-rose-500'
-                      : 'bg-zinc-950 border-[#FFD21E] text-[#FFD21E] hover:bg-zinc-800'
+                    ? 'bg-rose-600 border-[#FFD21E] text-[#FFD21E] hover:bg-rose-500'
                     : 'bg-zinc-100 border-zinc-200 text-zinc-400'
                 }`}
               >
                 <Zap className="w-4 h-4" />
-                <span>
-                  {gauge >= 100
-                    ? courseProg.exclusiveUnlocked
-                      ? 'EX: 雷極 Overdrive!'
-                      : 'Spark Kick!'
-                    : `Belt (${gauge}%)`}
+                <span className="truncate">
+                  {gauge >= 100 ? `EX: ${activeUlt.kanji} ${activeUlt.name}` : `Belt (${gauge}%)`}
                 </span>
               </button>
 
@@ -2035,67 +2001,142 @@ export const FlashRiderRpg: React.FC<FlashRiderRpgProps> = ({
               </button>
             </div>
           ) : (
-            <div className="space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                {standardSkills.map((sk) => {
-                  const unlocked = isSkillUnlocked(sk, courseProg);
-                  const canCast = unlocked && riderSp >= sk.spCost && turn === 'player';
-                  return (
-                    <button
-                      key={sk.id}
-                      type="button"
-                      disabled={!canCast}
-                      onClick={() => triggerActionPrompt('skill', sk)}
-                      className={`min-h-[46px] px-2.5 rounded-2xl border-2 border-b-4 text-left flex items-center gap-2 transition-all active:translate-y-[1px] ${
-                        canCast
-                          ? 'bg-white border-zinc-950 hover:bg-[#FFFDF2]'
-                          : 'bg-zinc-50 border-zinc-200 opacity-60'
-                      }`}
-                    >
-                      <span
-                        className="jp-font w-8 h-8 rounded-lg text-white font-extrabold text-base flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: sk.color }}
-                      >
-                        {sk.kanji}
-                      </span>
-                      <div className="min-w-0 leading-tight">
-                        <div className="text-[11px] font-extrabold text-zinc-950 truncate">
-                          {sk.name}
-                        </div>
-                        <div className="text-[10px] font-bold text-zinc-500">
-                          {unlocked ? `${sk.spCost} SP · Say "${sk.reading.toUpperCase()}"` : sk.unlockHint}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+            <div className="space-y-2.5">
+              {comboSkills.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-600 px-0.5">
+                    Combinational Fusions (ALL Foes)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {comboSkills.map((sk) => {
+                      const canCast = riderSp >= sk.spCost && turn === 'player';
+                      return (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          disabled={!canCast}
+                          onClick={() => triggerActionPrompt('skill', sk)}
+                          className={`min-h-[46px] px-2.5 rounded-2xl border-2 border-b-4 text-left flex items-center gap-2 transition-all active:translate-y-[1px] ${
+                            canCast
+                              ? 'bg-[#FFFBF0] border-zinc-950 hover:bg-[#FFD21E]/25'
+                              : 'bg-zinc-50 border-zinc-200 opacity-55'
+                          }`}
+                        >
+                          <span
+                            className="jp-font w-9 h-8 rounded-lg text-white font-extrabold text-xs flex items-center justify-center shrink-0"
+                            style={{
+                              background: `linear-gradient(135deg, ${sk.color}, ${sk.secondaryColor || sk.accent})`,
+                            }}
+                          >
+                            {sk.kanji}
+                          </span>
+                          <div className="min-w-0 leading-tight">
+                            <div className="text-[11px] font-extrabold text-zinc-950 truncate">
+                              {sk.name}
+                            </div>
+                            <div className="text-[10px] font-bold text-zinc-500">
+                              {sk.spCost} SP · &ldquo;{sk.reading.toUpperCase()}&rdquo;
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                {exclusiveSkill && (
-                  <button
-                    type="button"
-                    disabled={!courseProg.exclusiveUnlocked || gauge < 100 || turn !== 'player'}
-                    onClick={() => triggerActionPrompt('exclusive')}
-                    className={`min-h-[46px] px-2.5 rounded-2xl border-2 border-b-4 text-left flex items-center gap-2 ${
-                      courseProg.exclusiveUnlocked && gauge >= 100
-                        ? 'bg-rose-600 border-[#FFD21E] text-white'
-                        : 'bg-zinc-100 border-zinc-300 text-zinc-500 opacity-75'
-                    }`}
-                  >
-                    <span className="jp-font w-8 h-8 rounded-lg bg-[#FFD21E] text-zinc-950 font-extrabold text-sm flex items-center justify-center shrink-0">
-                      雷
-                    </span>
-                    <div className="min-w-0 leading-tight">
-                      <div className="text-[11px] font-extrabold truncate">EX: 雷極 Overdrive</div>
-                      <div className="text-[10px] font-bold">
-                        {courseProg.exclusiveUnlocked
-                          ? gauge >= 100
-                            ? 'READY!'
-                            : 'Need Belt 100%'
-                          : 'N5 + JLPT Exam'}
-                      </div>
-                    </div>
-                  </button>
-                )}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700 px-0.5">
+                  Elemental Skills
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {standardSkills.map((sk) => {
+                    const unlocked = isSkillUnlocked(sk, courseProg);
+                    const canCast = unlocked && riderSp >= sk.spCost && turn === 'player';
+                    return (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        disabled={!canCast}
+                        onClick={() => triggerActionPrompt('skill', sk)}
+                        className={`min-h-[46px] px-2.5 rounded-2xl border-2 border-b-4 text-left flex items-center gap-2 transition-all active:translate-y-[1px] ${
+                          canCast
+                            ? 'bg-white border-zinc-950 hover:bg-[#FFFDF2]'
+                            : 'bg-zinc-50 border-zinc-200 opacity-60'
+                        }`}
+                      >
+                        <span
+                          className="jp-font w-8 h-8 rounded-lg text-white font-extrabold text-base flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: sk.color }}
+                        >
+                          {sk.kanji}
+                        </span>
+                        <div className="min-w-0 leading-tight">
+                          <div className="text-[11px] font-extrabold text-zinc-950 truncate">
+                            {sk.name}
+                          </div>
+                          <div className="text-[10px] font-bold text-zinc-500">
+                            {sk.spCost} SP · &ldquo;{sk.reading.toUpperCase()}&rdquo;
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">
+                    Overdrive Cut-Ins (Belt 100%)
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-zinc-500">
+                    {gauge}%
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
+                  {ultimateSkills.map((ult) => {
+                    const ready = gauge >= 100 && turn === 'player';
+                    const isPicked = selectedUltId === ult.id;
+                    return (
+                      <button
+                        key={ult.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedUltId(ult.id);
+                          playRpgSfx('select', muted);
+                          if (ready) {
+                            triggerActionPrompt('exclusive', ult);
+                          } else {
+                            setBattleLog(`Selected ${ult.kanji} ${ult.name}! Charge Belt to 100%.`);
+                          }
+                        }}
+                        className={`min-h-[44px] px-2 rounded-xl border-2 border-b-4 text-left flex items-center gap-2 transition-all active:translate-y-[1px] ${
+                          ready
+                            ? 'bg-zinc-950 border-[#FFD21E] text-white hover:bg-zinc-800'
+                            : isPicked
+                            ? 'bg-amber-50 border-zinc-950 text-zinc-950'
+                            : 'bg-zinc-50 border-zinc-200 text-zinc-600'
+                        }`}
+                      >
+                        <span
+                          className="jp-font w-8 h-7 rounded-md text-white font-extrabold text-[11px] flex items-center justify-center shrink-0"
+                          style={{
+                            background: `linear-gradient(135deg, ${ult.color}, ${ult.secondaryColor || ult.accent})`,
+                          }}
+                        >
+                          {ult.kanji}
+                        </span>
+                        <div className="min-w-0 leading-tight">
+                          <div className="text-[10px] font-extrabold truncate">{ult.name}</div>
+                          <div className={`text-[9px] font-bold ${ready ? 'text-[#FFD21E]' : 'text-zinc-500'}`}>
+                            {ready ? 'TAP TO FIRE!' : isPicked ? 'Equipped EX' : 'Tap to equip'}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <button
                 type="button"

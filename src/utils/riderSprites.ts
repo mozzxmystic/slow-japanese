@@ -5,6 +5,7 @@ import type {
   RiderElement,
   RiderSkin,
   RiderWeapon,
+  UltimateKind,
 } from '../data/riderRpgData';
 
 // Virtual pixel resolution (scaled crisply onto canvas via imageSmoothingEnabled = false)
@@ -34,7 +35,17 @@ export interface DamagePopup {
 }
 
 export interface ActiveFx {
-  element: RiderElement | 'slash' | 'dual' | 'guard' | 'kick' | 'exclusive';
+  element:
+    | RiderElement
+    | UltimateKind
+    | 'slash'
+    | 'dual'
+    | 'guard'
+    | 'kick'
+    | 'enpuu'
+    | 'raiu'
+    | 'shinryu'
+    | 'jouki';
   kanji?: string;
   color: string;
   accent: string;
@@ -310,7 +321,7 @@ export function drawRiderAura(
       ctx.globalAlpha = 0.28 + Math.sin(time * 9) * 0.08;
       px(ctx, cx - 16, y - 18, 32, 54, '#A855F7');
     }
-  } else {
+  } else if (aura.id === 'aura-red') {
     // Crimson Tempest Vortex + Purple-White Electric Lightning Arcs
     if (layer === 'back') {
       ctx.globalAlpha = 0.34;
@@ -325,7 +336,6 @@ export function drawRiderAura(
         ctx.stroke();
       }
     } else {
-      // Aggressive purple-white lightning bolts crackling across the Hero!
       for (let b = 0; b < 2; b++) {
         if (Math.sin(time * 24 + b * 2.4) > -0.2) {
           const sx = cx + (b === 0 ? -18 : 16) + Math.sin(time * 35 + b) * 4;
@@ -342,6 +352,92 @@ export function drawRiderAura(
           ctx.lineWidth = 1;
           ctx.stroke();
         }
+      }
+    }
+  } else {
+    // Generic Goku-style Super Saiyan / Ultra Instinct multi-layer flame spires (blue, silver, rose, orange, cyan, void)
+    const sway = Math.sin(time * 26) * 2.8;
+    const isSilver = aura.id === 'aura-silver';
+    const isVoid = aura.id === 'aura-void';
+    if (layer === 'back') {
+      // Base energy ground glow ring
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = isVoid ? aura.secondaryColor : aura.primaryColor;
+      ctx.beginPath();
+      ctx.ellipse(cx, footY + 1, 28 + Math.sin(time * 18) * 3, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Outer roaring jagged ki flame crown
+      ctx.globalAlpha = isVoid ? 0.88 : 0.76;
+      ctx.fillStyle = aura.primaryColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - 26, footY);
+      ctx.lineTo(cx - 32 + sway, footY - 22);
+      ctx.lineTo(cx - 21, footY - 20);
+      ctx.lineTo(cx - 26 - sway, footY - 46 - Math.sin(time * 22) * 3);
+      ctx.lineTo(cx - 12, footY - 38);
+      ctx.lineTo(cx - 6 + sway * 0.5, footY - 62 - Math.cos(time * 29) * 4);
+      ctx.lineTo(cx + sway * 0.4, footY - 70 - Math.sin(time * 34) * 5);
+      ctx.lineTo(cx + 8 - sway * 0.4, footY - 58);
+      ctx.lineTo(cx + 13, footY - 39);
+      ctx.lineTo(cx + 27 + sway, footY - 48 - Math.cos(time * 24) * 3);
+      ctx.lineTo(cx + 21, footY - 21);
+      ctx.lineTo(cx + 32 - sway, footY - 24);
+      ctx.lineTo(cx + 26, footY);
+      ctx.closePath();
+      ctx.fill();
+
+      if (isVoid) {
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Inner blazing core
+      ctx.globalAlpha = isSilver ? 0.92 : 0.84;
+      ctx.fillStyle = aura.secondaryColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - 17, footY);
+      ctx.lineTo(cx - 21 - sway * 0.5, footY - 24);
+      ctx.lineTo(cx - 11, footY - 36);
+      ctx.lineTo(cx, footY - 55 - Math.cos(time * 30) * 4);
+      ctx.lineTo(cx + 11, footY - 35);
+      ctx.lineTo(cx + 20 + sway * 0.5, footY - 23);
+      ctx.lineTo(cx + 17, footY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Rising vertical ki energy streaks
+      for (let i = 0; i < 8; i++) {
+        const sx = cx - 22 + i * 6.5 + Math.sin(time * 12 + i) * 2;
+        const sy = footY - ((time * (90 + (i % 3) * 18) + i * 19) % 58);
+        px(ctx, sx, sy, isSilver ? 1.5 : 2, isSilver ? 12 : 9, i % 2 === 0 ? '#FFFFFF' : aura.secondaryColor);
+      }
+    } else {
+      // Shimmering floating particles / Ultra Instinct specks
+      for (let p = 0; p < (isSilver ? 7 : 4); p++) {
+        const ang = time * 4 + p * 1.4;
+        const pxX = cx + Math.sin(ang) * (18 + (p % 2) * 7);
+        const pxY = footY - ((time * 42 + p * 13) % 58);
+        ctx.globalAlpha = 0.9;
+        px(ctx, pxX, pxY, 2, 2, p % 2 === 0 ? '#FFFFFF' : aura.lightningColor);
+      }
+      // Crackling energy bolts around the Hero
+      if (Math.sin(time * 28) > -0.35) {
+        const side = Math.sin(time * 19) > 0 ? 1 : -1;
+        const bx = cx + side * (12 + Math.sin(time * 41) * 6);
+        const by = y - 16 + ((Math.floor(time * 20) * 11) % 26);
+        ctx.strokeStyle = aura.lightningColor;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(bx - 5 * side, by - 9);
+        ctx.lineTo(bx + 5 * side, by - 1);
+        ctx.lineTo(bx - 3 * side, by + 6);
+        ctx.lineTo(bx + 7 * side, by + 16);
+        ctx.stroke();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1;
+        ctx.stroke();
       }
     }
   }
@@ -1015,6 +1111,682 @@ export function drawActiveFx(ctx: CanvasRenderingContext2D, fx: ActiveFx) {
     return;
   }
 
+  // COMBINATIONAL ELEMENTAL SKILL ANIMATIONS
+  if (fx.element === 'enpuu') {
+    // 炎風 Inferno Gale: spinning fire + wind cyclone sweeping across the battlefield
+    const cx = 74 + t * (RPG_W - 108);
+    ctx.save();
+    for (let i = 0; i < 6; i++) {
+      const bandY = 104 - i * 14;
+      const sway = Math.sin(t * 20 + i * 1.15) * (8 + i * 2.2);
+      const halfW = 14 + i * 6 + Math.sin(t * 14 + i) * 4;
+      ctx.globalAlpha = Math.max(0, (1 - t * 0.65) * 0.85);
+      px(ctx, cx + sway - halfW, bandY, halfW * 2, 7, i % 2 === 0 ? '#EA580C' : '#10B981');
+      px(ctx, cx + sway - halfW * 0.55, bandY + 1, halfW * 1.1, 4, i % 2 === 0 ? '#FDE047' : '#A7F3D0');
+    }
+    // Fiery wind ribbons orbiting targets
+    ctx.globalAlpha = Math.max(0, 1 - t * 0.72);
+    for (const tgt of fx.targets) {
+      for (let k = 0; k < 2; k++) {
+        ctx.strokeStyle = k === 0 ? '#F97316' : '#34D399';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(tgt.x, tgt.y + 4, 24 + t * 14, 9 + k * 5, (k === 0 ? 1 : -1) * t * 3.5, 0, Math.PI * 1.5);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.1) * Math.PI));
+    ctx.font = '900 34px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#065F46';
+    ctx.fillText('炎風', RPG_W / 2 + 2, 34);
+    ctx.fillStyle = '#FDE047';
+    ctx.fillText('炎風', RPG_W / 2, 32);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'raiu') {
+    // 嵐雷 Storm Surge: sweeping blue tsunami wave + forked golden lightning bolts on all targets
+    const waveX = Math.min(RPG_W + 40, -30 + t * (RPG_W + 90));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 0.78 * (1 - t * 0.55));
+    px(ctx, 0, 74, waveX, 34, '#0284C7');
+    px(ctx, Math.max(0, waveX - 42), 68, 42, 10, '#38BDF8');
+    px(ctx, Math.max(0, waveX - 18), 64, 18, 6, '#E0F2FE');
+    // Rain streaks
+    for (let r = 0; r < 14; r++) {
+      const rx = ((r * 27 + t * 190) % RPG_W);
+      const ry = ((r * 19 + t * 230) % RPG_H);
+      ctx.strokeStyle = '#BAE6FD';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 5, ry + 11);
+      ctx.stroke();
+    }
+    // Forked lightning bolts hitting every enemy
+    for (const tgt of fx.targets) {
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.78);
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(tgt.x - 6, 0);
+      ctx.lineTo(tgt.x + 8, tgt.y * 0.35);
+      ctx.lineTo(tgt.x - 7, tgt.y * 0.68);
+      ctx.lineTo(tgt.x, tgt.y + 8);
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // Splash ring
+      ctx.strokeStyle = '#7DD3FC';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(tgt.x, tgt.y + 12, 10 + t * 24, 5 + t * 6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.1) * Math.PI));
+    ctx.font = '900 34px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#075985';
+    ctx.fillText('嵐雷', RPG_W / 2 + 2, 34);
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillText('嵐雷', RPG_W / 2, 32);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'shinryu') {
+    // 森川 Verdant Cascade: rising emerald vines + flowing turquoise river arcs over every foe
+    ctx.save();
+    for (const tgt of fx.targets) {
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.7);
+      // Rising tangled vines
+      for (let v = -1; v <= 1; v++) {
+        ctx.strokeStyle = v === 0 ? '#22C55E' : '#15803D';
+        ctx.lineWidth = v === 0 ? 3.5 : 2.5;
+        ctx.beginPath();
+        const baseX = tgt.x + v * 11;
+        const height = 42 * Math.min(1, t * 2.2);
+        ctx.moveTo(baseX, tgt.y + 20);
+        ctx.quadraticCurveTo(baseX - v * 14 + Math.sin(t * 16) * 5, tgt.y + 20 - height * 0.55, tgt.x + v * 4, tgt.y + 20 - height);
+        ctx.stroke();
+      }
+      // Swirling river ribbon wrapping the vines
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(tgt.x, tgt.y + 2, 18 + t * 12, t * 5, t * 5 + Math.PI * 1.35);
+      ctx.stroke();
+      // Floating leaves/droplets
+      for (let p = 0; p < 4; p++) {
+        const ang = t * 5 + (Math.PI * 2 * p) / 4;
+        const lx = tgt.x + Math.cos(ang) * (14 + t * 16);
+        const ly = tgt.y - t * 20 + Math.sin(ang) * 8;
+        px(ctx, lx - 2, ly - 1, 4, 3, p % 2 === 0 ? '#86EFAC' : '#BAE6FD');
+      }
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.1) * Math.PI));
+    ctx.font = '900 34px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#14532D';
+    ctx.fillText('森川', RPG_W / 2 + 2, 34);
+    ctx.fillStyle = '#A7F3D0';
+    ctx.fillText('森川', RPG_W / 2, 32);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'jouki') {
+    // 蒸気 Steam Mirage: colliding crimson & azure crescents bursting into expanding vapor shockwave rings
+    const midX = fx.targets.reduce((acc, p) => acc + p.x, 0) / Math.max(1, fx.targets.length);
+    const midY = fx.targets.reduce((acc, p) => acc + p.y, 0) / Math.max(1, fx.targets.length);
+    ctx.save();
+    if (t < 0.42) {
+      const p = t / 0.42;
+      const fireX = midX - 68 * (1 - p);
+      const waterX = midX + 68 * (1 - p);
+      ctx.strokeStyle = '#EF4444';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(fireX, midY, 22, -Math.PI * 0.55, Math.PI * 0.55);
+      ctx.stroke();
+      ctx.strokeStyle = '#0EA5E9';
+      ctx.beginPath();
+      ctx.arc(waterX, midY, 22, Math.PI * 0.45, Math.PI * 1.55);
+      ctx.stroke();
+    } else {
+      const bt = (t - 0.42) / 0.58;
+      // Expanding white vapor shockwave rings
+      for (let ring = 0; ring < 3; ring++) {
+        const rr = Math.max(2, (bt * 95) - ring * 18);
+        ctx.globalAlpha = Math.max(0, (1 - bt) * (0.9 - ring * 0.2));
+        ctx.strokeStyle = ring === 0 ? '#FFFFFF' : ring === 1 ? '#E2E8F0' : '#FDA4AF';
+        ctx.lineWidth = Math.max(1.5, (5 - ring) * (1 - bt * 0.5));
+        ctx.beginPath();
+        ctx.arc(midX, midY, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Rising steam plumes on each target
+      for (const tgt of fx.targets) {
+        ctx.globalAlpha = Math.max(0, (1 - bt) * 0.85);
+        px(ctx, tgt.x - 10, tgt.y - bt * 28, 20, 14, '#F8FAFC');
+        px(ctx, tgt.x - 6, tgt.y - 6 - bt * 34, 12, 10, '#E2E8F0');
+      }
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.1) * Math.PI));
+    ctx.font = '900 34px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#334155';
+    ctx.fillText('蒸気', RPG_W / 2 + 2, 34);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('蒸気', RPG_W / 2, 32);
+    ctx.restore();
+    return;
+  }
+
+  // -------------------------------------------------------------------------
+  // 10 THEMED FULL-SCREEN OVERDRIVE ULTIMATES
+  // -------------------------------------------------------------------------
+  if (fx.element === 'darkness') {
+    // 闇滅 Abyssal Eclipse: void blackout, swirling dark eclipse vortex & shadow claw slashes
+    ctx.save();
+    ctx.fillStyle = '#090214';
+    ctx.globalAlpha = Math.max(0, 0.9 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    const ex = RPG_W * 0.62;
+    const ey = RPG_H * 0.48;
+    for (let r = 0; r < 5; r++) {
+      ctx.globalAlpha = Math.max(0, 0.85 - r * 0.12) * (1 - t * 0.35);
+      ctx.strokeStyle = r % 2 === 0 ? '#A855F7' : '#312E81';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 14 + r * 12 + t * 22, t * 7 + r, t * 7 + r + Math.PI * 1.35);
+      ctx.stroke();
+    }
+    // Eclipse orb
+    ctx.globalAlpha = Math.max(0, 1 - t * 0.4);
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 22 + Math.sin(t * 12) * 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#E9D5FF';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    // Shadow claw slashes across every target
+    for (const tgt of fx.targets) {
+      for (let c = -1; c <= 1; c++) {
+        ctx.strokeStyle = c === 0 ? '#FFFFFF' : '#9333EA';
+        ctx.lineWidth = c === 0 ? 2 : 3.5;
+        ctx.beginPath();
+        ctx.moveTo(tgt.x - 24, tgt.y - 22 + c * 9);
+        ctx.lineTo(tgt.x + 24, tgt.y + 22 + c * 9);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 50px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#581C87';
+    ctx.fillText('闇滅', RPG_W / 2 + 3, RPG_H / 2 + 3);
+    ctx.fillStyle = '#F3E8FF';
+    ctx.fillText('闇滅', RPG_W / 2, RPG_H / 2);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'moon') {
+    // 月牙 Crescent Fang: midnight sky + giant glowing crescent moon wave sweeping across enemies
+    ctx.save();
+    ctx.fillStyle = '#0B1120';
+    ctx.globalAlpha = Math.max(0, 0.85 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    // Giant backdrop moon
+    ctx.globalAlpha = Math.max(0, 0.45 * (1 - t * 0.4));
+    ctx.fillStyle = '#BAE6FD';
+    ctx.beginPath();
+    ctx.arc(178, 34, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0B1120';
+    ctx.beginPath();
+    ctx.arc(187, 30, 21, 0, Math.PI * 2);
+    ctx.fill();
+    // Sweeping giant crescent fang blade!
+    const mx = 36 + t * (RPG_W - 20);
+    ctx.globalAlpha = Math.max(0, 1 - t * 0.45);
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(mx - 28, RPG_H / 2, 54, -Math.PI * 0.48, Math.PI * 0.48);
+    ctx.stroke();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(mx - 26, RPG_H / 2, 54, -Math.PI * 0.45, Math.PI * 0.45);
+    ctx.stroke();
+    // Mini crescent slashes over every target
+    for (const tgt of fx.targets) {
+      ctx.strokeStyle = '#E0F2FE';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(tgt.x - 10, tgt.y, 20 + t * 8, -Math.PI * 0.42, Math.PI * 0.42);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 48px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1D4ED8';
+    ctx.fillText('月牙', RPG_W / 2 + 2, RPG_H / 2 + 2);
+    ctx.fillStyle = '#E0F2FE';
+    ctx.fillText('月牙', RPG_W / 2, RPG_H / 2);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'sun') {
+    // 日輪 Solar Halo: scorching golden solar disc + spinning rays + heatwave flare
+    ctx.save();
+    ctx.fillStyle = '#431407';
+    ctx.globalAlpha = Math.max(0, 0.85 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    const sx = RPG_W * 0.56;
+    const sy = RPG_H * 0.48;
+    // Spinning solar rays
+    ctx.globalAlpha = Math.max(0, 0.78 * (1 - t * 0.35));
+    for (let i = 0; i < 12; i++) {
+      const a = (Math.PI * 2 * i) / 12 + t * 3.2;
+      ctx.strokeStyle = i % 2 === 0 ? '#FACC15' : '#FB923C';
+      ctx.lineWidth = i % 2 === 0 ? 5 : 3;
+      ctx.beginPath();
+      ctx.moveTo(sx + Math.cos(a) * 18, sy + Math.sin(a) * 18);
+      ctx.lineTo(sx + Math.cos(a) * (105 + t * 50), sy + Math.sin(a) * (105 + t * 50));
+      ctx.stroke();
+    }
+    // Blazing sun core
+    const rad = 18 + Math.sin(t * Math.PI) * 34;
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath();
+    ctx.arc(sx, sy, rad + 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath();
+    ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(sx, sy, rad * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 50px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#9A3412';
+    ctx.fillText('日輪', RPG_W / 2 + 3, RPG_H / 2 + 3);
+    ctx.fillStyle = '#FEF9C3';
+    ctx.fillText('日輪', RPG_W / 2, RPG_H / 2);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'flame_breath') {
+    // 炎呼 Flame Breathing: sweeping crimson-gold fire ribbon dragon across the arena
+    ctx.save();
+    ctx.fillStyle = '#240505';
+    ctx.globalAlpha = Math.max(0, 0.8 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    // Waving blazing dragon arc
+    const progress = Math.min(1, t * 1.25);
+    ctx.lineCap = 'round';
+    for (let layer = 0; layer < 3; layer++) {
+      ctx.strokeStyle = layer === 0 ? '#DC2626' : layer === 1 ? '#F97316' : '#FEF08A';
+      ctx.lineWidth = layer === 0 ? 18 : layer === 1 ? 11 : 5;
+      ctx.beginPath();
+      for (let i = 0; i <= 18; i++) {
+        const u = (i / 18) * progress;
+        const x = 32 + u * (RPG_W - 40);
+        const y = RPG_H * 0.52 + Math.sin(u * Math.PI * 3.5 - t * 10) * 26;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // Floating embers
+    for (let e = 0; e < 18; e++) {
+      const ex = (e * 17 + t * 150) % RPG_W;
+      const ey = RPG_H - ((e * 13 + t * 140) % RPG_H);
+      px(ctx, ex, ey, 3, 3, e % 2 === 0 ? '#FDE047' : '#FB923C');
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 48px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7F1D1D';
+    ctx.fillText('炎呼', RPG_W / 2 + 3, 44);
+    ctx.fillStyle = '#FDE047';
+    ctx.fillText('炎呼', RPG_W / 2, 42);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'thunder_breath') {
+    // 雷呼 Thunder Breathing: pitch-black flash + jagged golden thunder dome + diagonal bolt dash
+    ctx.save();
+    ctx.fillStyle = '#070A18';
+    ctx.globalAlpha = Math.max(0, 0.88 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    // Horizontal thunder godspeed dash line
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 10 * (1 - t * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(0, RPG_H * 0.56);
+    ctx.lineTo(RPG_W * Math.min(1, t * 2.2), RPG_H * 0.44);
+    ctx.stroke();
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    // Multiple jagged lightning strikes across targets
+    for (const tgt of fx.targets) {
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(tgt.x - 10, 0);
+      ctx.lineTo(tgt.x + 12, tgt.y * 0.3);
+      ctx.lineTo(tgt.x - 11, tgt.y * 0.62);
+      ctx.lineTo(tgt.x + 5, tgt.y + 18);
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 50px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1E3A8A';
+    ctx.fillText('雷呼', RPG_W / 2 + 3, RPG_H / 2 + 2);
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillText('雷呼', RPG_W / 2, RPG_H / 2);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'flash_breath') {
+    // 閃呼 Flash Breathing: blinding hyper-speed golden-white crisscrossing light cuts
+    ctx.save();
+    ctx.fillStyle = '#18181B';
+    ctx.globalAlpha = Math.max(0, 0.85 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    const cuts = 10;
+    for (let i = 0; i < cuts; i++) {
+      if (t * cuts < i * 0.5) continue;
+      const y1 = ((i * 29) % RPG_H);
+      const y2 = RPG_H - ((i * 23) % RPG_H);
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.55);
+      ctx.strokeStyle = i % 2 === 0 ? '#FDE047' : '#FFFFFF';
+      ctx.lineWidth = i % 3 === 0 ? 4 : 2;
+      ctx.beginPath();
+      ctx.moveTo(0, y1);
+      ctx.lineTo(RPG_W, y2);
+      ctx.stroke();
+    }
+    // Starburst flash at center
+    ctx.globalAlpha = Math.max(0, Math.sin(t * Math.PI));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(RPG_W * 0.6, RPG_H * 0.5, 16 + t * 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '900 48px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#CA8A04';
+    ctx.fillText('閃呼', RPG_W / 2 + 2, RPG_H / 2 + 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('閃呼', RPG_W / 2, RPG_H / 2);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'quirk') {
+    // 個性 Quirk Smash: emerald bio-electric lightning + crimson vein flash + massive punch shockwave rings
+    ctx.save();
+    ctx.fillStyle = '#052E16';
+    ctx.globalAlpha = Math.max(0, 0.85 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    const ox = RPG_W * 0.55;
+    const oy = RPG_H * 0.52;
+    // Expanding emerald/white shockwave rings
+    for (let r = 0; r < 4; r++) {
+      const rr = Math.max(4, t * 140 - r * 20);
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.65);
+      ctx.strokeStyle = r === 0 ? '#FFFFFF' : r % 2 === 0 ? '#34D399' : '#EF4444';
+      ctx.lineWidth = Math.max(1.5, 6 - r);
+      ctx.beginPath();
+      ctx.arc(ox, oy, rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Full-cowling emerald bio-lightning arcs
+    for (let b = 0; b < 6; b++) {
+      const a = (Math.PI * 2 * b) / 6 + t * 4;
+      ctx.strokeStyle = b % 2 === 0 ? '#10B981' : '#A7F3D0';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(ox + Math.cos(a) * 32, oy + Math.sin(a) * 28);
+      ctx.lineTo(ox + Math.cos(a + 0.25) * 62, oy + Math.sin(a + 0.25) * 44);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 48px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#064E3B';
+    ctx.fillText('個性', RPG_W / 2 + 3, RPG_H / 2 + 3);
+    ctx.fillStyle = '#6EE7B7';
+    ctx.fillText('個性', RPG_W / 2, RPG_H / 2);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'kamehame') {
+    // 亀波 Kame Energy Wave: glowing charge orb erupting into a huge roaring blue-white beam across the screen!
+    ctx.save();
+    ctx.fillStyle = '#082F49';
+    ctx.globalAlpha = Math.max(0, 0.8 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    const beamY = 66;
+    const beamStartX = 62;
+    const pulse = Math.sin(t * 48) * 3.5;
+    if (t < 0.28) {
+      // Charging orb between Rider's hands
+      const p = t / 0.28;
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(beamStartX, beamY, 8 + p * 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(beamStartX, beamY, 4 + p * 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const bt = (t - 0.28) / 0.72;
+      const beamLen = Math.min(RPG_W - beamStartX + 10, bt * (RPG_W * 1.45));
+      const beamH = (26 + pulse) * (bt > 0.75 ? Math.max(0.15, (1 - bt) * 4) : 1);
+      // Outer cyan beam body
+      px(ctx, beamStartX, beamY - beamH / 2, beamLen, beamH, '#0EA5E9');
+      // Middle bright sky beam
+      px(ctx, beamStartX, beamY - beamH * 0.34, beamLen, beamH * 0.68, '#7DD3FC');
+      // Incandescent pure white core
+      px(ctx, beamStartX, beamY - beamH * 0.18, beamLen, beamH * 0.36, '#FFFFFF');
+      // Swirling energy rings along the beam
+      for (let r = 0; r < 5; r++) {
+        const rx = beamStartX + ((bt * 260 + r * 38) % Math.max(10, beamLen));
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(rx, beamY, 4, beamH * 0.56, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Massive origin sphere
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(beamStartX, beamY, beamH * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(beamStartX, beamY, beamH * 0.44, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 44px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#075985';
+    ctx.fillText('亀波', RPG_W / 2 + 2, 28);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('亀波', RPG_W / 2, 26);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'meteor') {
+    // 星墜 Meteor Fall: starlit blackout sky + diagonal flaming meteors crashing into targets
+    ctx.save();
+    ctx.fillStyle = '#1C0A05';
+    ctx.globalAlpha = Math.max(0, 0.85 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    for (let m = 0; m < 6; m++) {
+      const mt = Math.max(0, Math.min(1, t * 1.6 - m * 0.1));
+      if (mt <= 0) continue;
+      const destX = 110 + (m * 24) % 120;
+      const destY = 66 + (m % 2) * 18;
+      const sx = destX - 95;
+      const sy = -18;
+      const mx = sx + (destX - sx) * mt;
+      const my = sy + (destY - sy) * mt;
+      // Blazing tail
+      ctx.strokeStyle = '#F97316';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(mx - 28, my - 22);
+      ctx.lineTo(mx, my);
+      ctx.stroke();
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      // Meteor core
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.arc(mx, my, 6, 0, Math.PI * 2);
+      ctx.fill();
+      if (mt > 0.88) {
+        ctx.strokeStyle = '#FEF9C3';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(destX, destY, (mt - 0.88) * 180, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 46px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7C2D12';
+    ctx.fillText('星墜', RPG_W / 2 + 2, 34);
+    ctx.fillStyle = '#FDE047';
+    ctx.fillText('星墜', RPG_W / 2, 32);
+    ctx.restore();
+    return;
+  }
+
+  if (fx.element === 'ice') {
+    // 氷龍 Frost Dragon: icy frost tint, blizzard streaks & crystalline ice spikes erupting on targets
+    ctx.save();
+    ctx.fillStyle = '#083344';
+    ctx.globalAlpha = Math.max(0, 0.8 * Math.sin(Math.min(1, t) * Math.PI));
+    ctx.fillRect(0, 0, RPG_W, RPG_H);
+    // Blizzard snow/ice wind streaks
+    for (let i = 0; i < 20; i++) {
+      const bx = RPG_W - ((i * 23 + t * 240) % (RPG_W + 40));
+      const by = (i * 11 + t * 90) % RPG_H;
+      px(ctx, bx, by, 10, 2, i % 2 === 0 ? '#ECFEFF' : '#67E8F9');
+    }
+    // Giant jagged ice crystals erupting on every enemy
+    for (const tgt of fx.targets) {
+      const grow = Math.min(1, t * 2.4);
+      ctx.globalAlpha = Math.max(0, 1 - Math.max(0, t - 0.65) * 2.5);
+      for (let s = -1; s <= 1; s++) {
+        const cx = tgt.x + s * 10;
+        const h = (s === 0 ? 44 : 30) * grow;
+        ctx.fillStyle = s === 0 ? '#A5F3FC' : '#06B6D4';
+        ctx.beginPath();
+        ctx.moveTo(cx - 6, tgt.y + 18);
+        ctx.lineTo(cx, tgt.y + 18 - h);
+        ctx.lineTo(cx + 6, tgt.y + 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = Math.max(0, Math.sin(Math.min(1, t * 1.15) * Math.PI));
+    ctx.font = '900 48px "Noto Sans JP", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#0E7490';
+    ctx.fillText('氷龍', RPG_W / 2 + 2, 34);
+    ctx.fillStyle = '#ECFEFF';
+    ctx.fillText('氷龍', RPG_W / 2, 32);
+    ctx.restore();
+    return;
+  }
+
+  // UPGRADED FULL-ARENA ELEMENTAL AoE EFFECTS
+  if (fx.element === 'water' || fx.element === 'river') {
+    const waveX = Math.min(RPG_W + 30, 32 + t * (RPG_W + 50));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 0.85 * (1 - t * 0.45));
+    px(ctx, 0, 74, waveX, 34, fx.element === 'river' ? '#1D4ED8' : '#0284C7');
+    px(ctx, Math.max(0, waveX - 38), 66, 38, 12, '#38BDF8');
+    px(ctx, Math.max(0, waveX - 18), 62, 18, 6, '#E0F2FE');
+    for (let s = 0; s < 10; s++) {
+      const sx = Math.max(0, waveX - 8 - s * 16);
+      const sy = 62 + Math.sin(t * 22 + s) * 8;
+      px(ctx, sx, sy, 4, 4, '#FFFFFF');
+    }
+    ctx.restore();
+  } else if (fx.element === 'wind') {
+    ctx.save();
+    for (let i = 0; i < 6; i++) {
+      const wy = 24 + i * 16;
+      const wx = ((t * 360 + i * 48) % (RPG_W + 60)) - 30;
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.6);
+      ctx.strokeStyle = i % 2 === 0 ? '#10B981' : '#D1FAE5';
+      ctx.lineWidth = i % 2 === 0 ? 4 : 2;
+      ctx.beginPath();
+      ctx.moveTo(wx - 44, wy);
+      ctx.quadraticCurveTo(wx - 12, wy - 8, wx + 22, wy + 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (fx.element === 'fire') {
+    ctx.save();
+    for (let e = 0; e < 12; e++) {
+      const ex = 80 + ((e * 17 + t * 80) % 150);
+      const ey = 104 - ((t * 95 + e * 15) % 62);
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.6);
+      px(ctx, ex, ey, 4, 6, e % 2 === 0 ? '#F97316' : '#FEF08A');
+    }
+    ctx.restore();
+  }
+
   for (const tgt of fx.targets) {
     const ex = tgt.x;
     const ey = tgt.y;
@@ -1055,8 +1827,8 @@ export function drawActiveFx(ctx: CanvasRenderingContext2D, fx: ActiveFx) {
       ctx.strokeStyle = fx.accent;
       ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.moveTo(ex - 20, ey + 16);
-      ctx.lineTo(ex + 20, ey - 16);
+      ctx.moveTo(ex - 22, ey + 18);
+      ctx.lineTo(ex + 22, ey - 18);
       ctx.stroke();
       ctx.globalAlpha = 1;
     } else if (fx.element === 'lightning' || fx.element === 'kick') {
@@ -1064,10 +1836,31 @@ export function drawActiveFx(ctx: CanvasRenderingContext2D, fx: ActiveFx) {
       px(ctx, ex - 6, 0, 12, ey + 20, '#FEF08A');
       px(ctx, ex - 3, 0, 6, ey + 20, '#FFFFFF');
       ctx.globalAlpha = 1;
+    } else if (fx.element === 'fire') {
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.65);
+      ctx.strokeStyle = '#F97316';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(ex, ey + 4, 8 + t * 24, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     } else if (fx.element === 'water' || fx.element === 'river') {
-      const wx = Math.round(55 + t * (ex - 40));
-      px(ctx, wx - 16, ey - 8, 22, 24, fx.color);
-      px(ctx, wx - 12, ey - 12, 14, 6, fx.accent);
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.7);
+      ctx.strokeStyle = '#7DD3FC';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey + 12, 10 + t * 24, 5 + t * 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (fx.element === 'wood') {
+      ctx.globalAlpha = Math.max(0, 1 - t * 0.7);
+      ctx.strokeStyle = '#22C55E';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(ex - 14, ey + 18);
+      ctx.quadraticCurveTo(ex, ey - 14 * Math.min(1, t * 2), ex + 14, ey + 18);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
   }
 }

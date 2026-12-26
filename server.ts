@@ -1466,6 +1466,135 @@ async function startServer() {
     }
   });
 
+  // 8c. Server-side Gemini AR Lens Scanner (Objects & Japanese text with spatial bounding boxes)
+  app.post('/api/ai/ar-scan', async (req, res) => {
+    try {
+      const rawImage = String(req.body?.imageBase64 || '');
+      const mimeType = String(req.body?.mimeType || 'image/jpeg');
+      const targetLevel = String(req.body?.targetLevel || 'N5');
+      const cleanBase64 = rawImage.replace(/^data:[^;]+;base64,/, '').trim();
+
+      if (!cleanBase64) {
+        return res.status(400).json({ error: 'Camera frame image data is required' });
+      }
+
+      const ai = getGeminiClient();
+      const prompt = `Identify up to 6 clear physical objects or prominent Japanese words/signs visible in this camera frame so they can be labeled in Augmented Reality for a Japanese learner (target level: ${targetLevel}). For each item, provide:
+- kanji: natural Japanese word (kanji or katakana/hiragana)
+- reading: hiragana reading only
+- romaji: simple romaji
+- meaning: concise English meaning (1-3 words)
+- jlpt: closest level ("N5", "N4", "N3", "N2", or "N1")
+- exampleJa: short natural Japanese sentence using this word (under 18 chars)
+- exampleEn: short English translation
+- box: tight bounding box normalized to 0..1000 integers { ymin, xmin, ymax, xmax }
+Avoid overlapping duplicates. Only label objects that are clearly visible.`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: cleanBase64,
+          },
+          {
+            type: 'text',
+            text: prompt,
+          },
+        ],
+        system_instruction:
+          'You are a real-time Augmented Reality Japanese tutor. Detect objects accurately with tight normalized bounding boxes (0 to 1000) and respond strictly in valid JSON.',
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    kanji: { type: 'string' },
+                    reading: { type: 'string' },
+                    romaji: { type: 'string' },
+                    meaning: { type: 'string' },
+                    jlpt: { type: 'string' },
+                    exampleJa: { type: 'string' },
+                    exampleEn: { type: 'string' },
+                    box: {
+                      type: 'object',
+                      properties: {
+                        ymin: { type: 'number' },
+                        xmin: { type: 'number' },
+                        ymax: { type: 'number' },
+                        xmax: { type: 'number' },
+                      },
+                      required: ['ymin', 'xmin', 'ymax', 'xmax'],
+                    },
+                  },
+                  required: ['kanji', 'reading', 'romaji', 'meaning', 'jlpt', 'exampleJa', 'exampleEn', 'box'],
+                },
+              },
+              sceneSummaryJa: { type: 'string' },
+              sceneSummaryEn: { type: 'string' },
+            },
+            required: ['items', 'sceneSummaryJa', 'sceneSummaryEn'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+      const clamp = (n: unknown) => Math.max(0, Math.min(1000, Math.round(Number(n) || 0)));
+      const items = (Array.isArray(parsed.items) ? parsed.items : [])
+        .slice(0, 6)
+        .map((it: any, idx: number) => {
+          const ymin = clamp(it?.box?.ymin);
+          const xmin = clamp(it?.box?.xmin);
+          const ymax = Math.max(ymin + 60, clamp(it?.box?.ymax));
+          const xmax = Math.max(xmin + 60, clamp(it?.box?.xmax));
+          return {
+            id: `ar-${Date.now()}-${idx}`,
+            kanji: String(it?.kanji || '').trim(),
+            reading: String(it?.reading || '').trim(),
+            romaji: String(it?.romaji || '').trim(),
+            meaning: String(it?.meaning || '').trim(),
+            jlpt: ['N5', 'N4', 'N3', 'N2', 'N1'].includes(String(it?.jlpt))
+              ? String(it.jlpt)
+              : 'N5',
+            exampleJa: String(it?.exampleJa || '').trim(),
+            exampleEn: String(it?.exampleEn || '').trim(),
+            box: {
+              ymin,
+              xmin,
+              ymax: Math.min(1000, ymax),
+              xmax: Math.min(1000, xmax),
+            },
+          };
+        })
+        .filter((it: any) => it.kanji.length > 0);
+
+      res.json({
+        items,
+        sceneSummaryJa: String(parsed.sceneSummaryJa || ''),
+        sceneSummaryEn: String(parsed.sceneSummaryEn || ''),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AR scan failed';
+      const isQuota = /429|503|resource_exhausted|quota|rate limit|exhausted/i.test(msg);
+      const status = isQuota ? 429 : 502;
+      const userMsg = isQuota
+        ? 'Gemini quota reached for a moment — wait a few seconds and tap Scan again.'
+        : msg;
+      res.status(status).json({ error: userMsg });
+    }
+  });
+
   // Helper: Extract YouTube video ID & parse timedtext / SRT / VTT
   function extractYoutubeId(input: string): string | null {
     const trimmed = input.trim();

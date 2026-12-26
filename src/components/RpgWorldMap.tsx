@@ -271,13 +271,13 @@ export const RpgWorldMap: React.FC<RpgWorldMapProps> = ({ save, onStartStage }) 
         </div>
 
         <div className="text-[11px] text-zinc-600 leading-relaxed">
-          <span className="font-bold text-zinc-900">Farm pool: </span>
+          <span className="font-bold text-zinc-900">Enemies here: </span>
           {islandMonsters.map((m) => m.name).join(' · ')}
         </div>
 
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-100">
           <span className="text-[11px] font-bold text-amber-800 truncate">
-            Boss Drop: {selected.rewardText}
+            Reward: +{selected.xpReward} XP · {selected.promptMode.toUpperCase()}
           </span>
           <button
             type="button"
@@ -291,7 +291,7 @@ export const RpgWorldMap: React.FC<RpgWorldMapProps> = ({ save, onStartStage }) 
             {isCleared ? <RotateCcw className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
             <span>
               {isCleared
-                ? `Grind W${nextWave}`
+                ? `Replay W${nextWave}`
                 : isBossWave
                 ? 'Fight Boss!'
                 : `Start Wave ${nextWave}`}

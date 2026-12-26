@@ -5,6 +5,8 @@ import { KanjiFlashcards } from './KanjiFlashcards';
 import { KanjiDuckHunt } from './KanjiDuckHunt';
 import { KanjiTileMatch } from './KanjiTileMatch';
 import { SoundGuessGame } from './SoundGuessGame';
+import { SpeakQuizGame } from './SpeakQuizGame';
+import { ArCameraGame } from './ArCameraGame';
 import { LetterTracing } from './LetterTracing';
 import { TheatreImmersion } from './TheatreImmersion';
 import { FlashRiderRpg } from './FlashRiderRpg';
@@ -19,7 +21,7 @@ import {
   useUiLayoutCustomizer,
 } from '../utils/uiLayoutCustomizer';
 
-export type GameKind = 'hub' | 'rpg' | 'flashcards' | 'duckhunt' | 'tiles' | 'sound' | 'tracing' | 'theatre';
+export type GameKind = 'hub' | 'rpg' | 'flashcards' | 'duckhunt' | 'tiles' | 'sound' | 'speak' | 'ar' | 'tracing' | 'theatre';
 
 interface GamesHubProps {
   highScore: number;
@@ -232,6 +234,22 @@ const SoundGuessGameIcon: React.FC = () => (
   </svg>
 );
 
+const SpeakQuizGameIcon: React.FC = () => (
+  <svg viewBox="0 0 80 80" className="w-16 h-16 drop-shadow-xs">
+    {/* Mic capsule */}
+    <rect x="28" y="12" width="24" height="36" rx="12" fill="#FFD21E" stroke="#18181B" strokeWidth="2.5" />
+    <line x1="33" y1="22" x2="47" y2="22" stroke="#18181B" strokeWidth="2.2" strokeLinecap="round" />
+    <line x1="33" y1="30" x2="47" y2="30" stroke="#18181B" strokeWidth="2.2" strokeLinecap="round" />
+    {/* Stand cradle */}
+    <path d="M20 36 C20 52 60 52 60 36" fill="none" stroke="#18181B" strokeWidth="3" strokeLinecap="round" />
+    <line x1="40" y1="50" x2="40" y2="63" stroke="#18181B" strokeWidth="3" strokeLinecap="round" />
+    <line x1="28" y1="63" x2="52" y2="63" stroke="#18181B" strokeWidth="3.5" strokeLinecap="round" />
+    {/* Speech bubble spark */}
+    <circle cx="61" cy="18" r="8" fill="#10B981" stroke="#18181B" strokeWidth="2" />
+    <text x="61" y="21.5" textAnchor="middle" fontSize="9.5" fontWeight="800" fill="#FFFFFF">あ</text>
+  </svg>
+);
+
 const BannerTrophyIllustration: React.FC = () => (
   <svg viewBox="0 0 112 112" className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 drop-shadow-sm select-none" aria-label="Trophy">
     <defs>
@@ -393,6 +411,18 @@ const BannerTrophyIllustration: React.FC = () => (
   </svg>
 );
 
+const ArCameraGameIcon: React.FC = () => (
+  <svg viewBox="0 0 112 80" className="w-24 h-[68px]" aria-hidden="true">
+    <rect x="20" y="18" width="72" height="46" rx="12" fill="#18181B" stroke="#FFD21E" strokeWidth="3" />
+    <circle cx="56" cy="41" r="15" fill="#0EA5E9" stroke="#FFFFFF" strokeWidth="2.5" />
+    <circle cx="56" cy="41" r="8" fill="#0F172A" />
+    <circle cx="52" cy="37" r="3" fill="#FFFFFF" opacity="0.9" />
+    <path d="M12 24V12H24 M100 24V12H88 M12 58V70H24 M100 58V70H88" stroke="#FFD21E" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    <rect x="74" y="25" width="10" height="5" rx="2.5" fill="#4ADE80" />
+    <text x="56" y="45" textAnchor="middle" fill="#FFD21E" fontSize="11" fontWeight="900">鏡</text>
+  </svg>
+);
+
 export const GamesHub: React.FC<GamesHubProps> = ({
   highScore,
   masteredKanji,
@@ -490,6 +520,26 @@ export const GamesHub: React.FC<GamesHubProps> = ({
         <div className={activeGame === 'sound' ? 'flex-1 flex flex-col' : 'hidden'}>
           <SoundGuessGame
             isActive={isVisible && activeGame === 'sound'}
+            onLogStudyMinutes={onLogStudyMinutes}
+            layoutMode={layoutMode}
+          />
+        </div>
+      )}
+      {visitedGames.has('speak') && (
+        <div className={activeGame === 'speak' ? 'flex-1 flex flex-col' : 'hidden'}>
+          <SpeakQuizGame
+            allCourses={allCourses}
+            isActive={isVisible && activeGame === 'speak'}
+            onLogStudyMinutes={onLogStudyMinutes}
+            onSaveHighScore={onSaveHighScore}
+            layoutMode={layoutMode}
+          />
+        </div>
+      )}
+      {visitedGames.has('ar') && (
+        <div className={activeGame === 'ar' ? 'flex-1 flex flex-col' : 'hidden'}>
+          <ArCameraGame
+            isActive={isVisible && activeGame === 'ar'}
             onLogStudyMinutes={onLogStudyMinutes}
             layoutMode={layoutMode}
           />
@@ -801,6 +851,60 @@ export const GamesHub: React.FC<GamesHubProps> = ({
                   </div>
                   <div className="text-[11px] font-bold mt-2" style={{ color: soundVis.accentColor }}>
                     Train Your Ear →
+                  </div>
+                </div>
+              </button>
+
+              {/* Card 4B: Speak Quiz (opposite of Sound Quiz!) */}
+              <button
+                type="button"
+                onClick={() => selectGame('speak')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                  <NewStarburstBadge label="NEW" bgColor="#10B981" />
+                </div>
+                <div className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5 bg-emerald-50">
+                  <div className="relative z-10 drop-shadow-sm">
+                    <SpeakQuizGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    Speak Quiz
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Speak sentences, Kanji &amp; Jukugo
+                  </div>
+                  <div className="text-[11px] font-bold mt-2 text-emerald-700">
+                    Narrator Checks →
+                  </div>
+                </div>
+              </button>
+
+              {/* Card: Live AR Japanese Camera Lens */}
+              <button
+                type="button"
+                onClick={() => selectGame('ar')}
+                className="relative text-left rounded-3xl bg-white border border-zinc-200 hover:border-zinc-950 p-4 flex flex-col justify-between gap-3 transition-all shadow-xs active:scale-[0.98]"
+              >
+                <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-10">
+                  <NewStarburstBadge label="AR LIVE" bgColor="#0EA5E9" />
+                </div>
+                <div className="relative w-full h-24 rounded-2xl flex items-center justify-center overflow-hidden border border-black/5 bg-zinc-950">
+                  <div className="relative z-10 drop-shadow-sm">
+                    <ArCameraGameIcon />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-extrabold text-sm text-zinc-950 leading-snug">
+                    AR Camera Lens
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                    Live camera Japanese object tags
+                  </div>
+                  <div className="text-[11px] font-bold mt-2 text-sky-700">
+                    Open AR Camera →
                   </div>
                 </div>
               </button>

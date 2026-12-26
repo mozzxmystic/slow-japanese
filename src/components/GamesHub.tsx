@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Gamepad2, Palette, Sparkles } from 'lucide-react';
-import type { JlptLevel } from '../types/lms';
+import { ArrowLeft, Gamepad2, Palette, Sparkles, Swords } from 'lucide-react';
+import type { CourseItem, JlptLevel } from '../types/lms';
 import { KanjiFlashcards } from './KanjiFlashcards';
 import { KanjiDuckHunt } from './KanjiDuckHunt';
 import { KanjiTileMatch } from './KanjiTileMatch';
 import { SoundGuessGame } from './SoundGuessGame';
 import { LetterTracing } from './LetterTracing';
 import { TheatreImmersion } from './TheatreImmersion';
+import { FlashRiderRpg } from './FlashRiderRpg';
 import { NewStarburstBadge } from './NewStarburstBadge';
 import { UiCustomizerPanel } from './UiCustomizerPanel';
 import { useUiCustomizer } from '../utils/uiCustomizer';
@@ -18,11 +19,14 @@ import {
   useUiLayoutCustomizer,
 } from '../utils/uiLayoutCustomizer';
 
-export type GameKind = 'hub' | 'flashcards' | 'duckhunt' | 'tiles' | 'sound' | 'tracing' | 'theatre';
+export type GameKind = 'hub' | 'rpg' | 'flashcards' | 'duckhunt' | 'tiles' | 'sound' | 'tracing' | 'theatre';
 
 interface GamesHubProps {
   highScore: number;
   masteredKanji: string[];
+  completedLessons?: Record<string, boolean>;
+  allCourses?: CourseItem[];
+  quizzesCompleted?: number;
   initialGame?: GameKind;
   initialGameNonce?: number;
   isVisible?: boolean;
@@ -392,6 +396,9 @@ const BannerTrophyIllustration: React.FC = () => (
 export const GamesHub: React.FC<GamesHubProps> = ({
   highScore,
   masteredKanji,
+  completedLessons = {},
+  allCourses = [],
+  quizzesCompleted = 0,
   initialGame = 'hub',
   initialGameNonce = 0,
   isVisible = true,
@@ -436,6 +443,20 @@ export const GamesHub: React.FC<GamesHubProps> = ({
 
   const renderVisitedActivities = () => (
     <>
+      {visitedGames.has('rpg') && (
+        <div className={activeGame === 'rpg' ? 'flex-1 flex flex-col' : 'hidden'}>
+          <FlashRiderRpg
+            completedLessons={completedLessons}
+            allCourses={allCourses}
+            quizzesCompleted={quizzesCompleted}
+            masteredKanjiCount={masteredKanji.length}
+            isVisible={isVisible && activeGame === 'rpg'}
+            layoutMode={layoutMode}
+            onLogStudyMinutes={onLogStudyMinutes}
+            onSaveHighScore={onSaveHighScore}
+          />
+        </div>
+      )}
       {visitedGames.has('flashcards') && (
         <div className={activeGame === 'flashcards' ? 'flex-1 flex flex-col' : 'hidden'}>
           <KanjiFlashcards
@@ -578,6 +599,36 @@ export const GamesHub: React.FC<GamesHubProps> = ({
           </div>
         );
       })()}
+
+      {/* Featured Turn-Based Pixel RPG Card */}
+      <button
+        type="button"
+        onClick={() => selectGame('rpg')}
+        className="w-full text-left rounded-3xl bg-[#11110E] hover:bg-zinc-900 border-2 border-zinc-950 p-4 flex items-center gap-4 text-white transition-all shadow-sm active:scale-[0.99]"
+      >
+        <div className="w-16 h-20 rounded-2xl bg-white border-2 border-[#FFD21E] overflow-hidden shrink-0">
+          <img
+            src="/assets/aistudio/image_787da845_2abbac01.jpg"
+            alt="Flash Rider RPG"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-contain object-top bg-white"
+          />
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="text-[11px] font-bold text-[#FFD21E]">
+            New · Turn-Based Pixel RPG
+          </div>
+          <div className="font-extrabold text-base text-white leading-tight">
+            Flash Rider: Kana &amp; Kanji Quest
+          </div>
+          <p className="text-[11px] text-zinc-300 leading-snug line-clamp-2">
+            Unlock Dual Kana Blades, armor forms &amp; N5 skills (火・水・川・木・風) by clearing lessons and bosses.
+          </p>
+        </div>
+        <span className="w-10 h-10 rounded-xl bg-[#FFD21E] text-zinc-950 flex items-center justify-center shrink-0">
+          <Swords className="w-5 h-5" />
+        </span>
+      </button>
 
       {/* Category Game Tiles Grid */}
       {(() => {

@@ -2772,6 +2772,378 @@ async function startServer() {
     }
   });
 
+  // 10. OpenRouter Free Direct Translation & Model Comparison Trial (strictly non-chat, :free only)
+  interface OpenRouterFreeModel {
+    id: string;
+    name: string;
+    contextLength: number;
+    recommended: boolean;
+    note: string;
+  }
+
+  const OPENROUTER_RECOMMENDED_ORDER: { id: string; note: string }[] = [
+    { id: 'particle-ai/particle-1:free', note: 'Tested: fast & natural JP→ID' },
+    { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', note: 'Tested: polished 550B flagship' },
+    { id: 'openrouter/free', note: 'Tested: auto-picks active free model' },
+    { id: 'liquid/lfm-3-1.7b:free', note: 'Tested: fastest lightweight output' },
+    { id: 'google/gemma-4-31b-it:free', note: 'Strong multilingual (may rate-limit)' },
+    { id: 'google/gemma-4-26b-a4b-it:free', note: 'Fast MoE (may rate-limit)' },
+    { id: 'z-ai/glm-5.3:free', note: 'Strong CJK phrasing (may rate-limit)' },
+  ];
+
+  const OPENROUTER_FALLBACK_FREE_MODELS: OpenRouterFreeModel[] = [
+    { id: 'particle-ai/particle-1:free', name: 'Particle AI: Particle-1 (free)', contextLength: 1048576, recommended: true, note: 'Tested: fast & natural JP→ID' },
+    { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'NVIDIA: Nemotron 3 Ultra (free)', contextLength: 1000000, recommended: true, note: 'Tested: polished 550B flagship' },
+    { id: 'openrouter/free', name: 'Free Models Router', contextLength: 200000, recommended: true, note: 'Tested: auto-picks active free model' },
+    { id: 'liquid/lfm-3-1.7b:free', name: 'LiquidAI: LFM3-1.7B (free)', contextLength: 262144, recommended: true, note: 'Tested: fastest lightweight output' },
+    { id: 'google/gemma-4-31b-it:free', name: 'Google: Gemma 4 31B (free)', contextLength: 262144, recommended: true, note: 'Strong multilingual (may rate-limit)' },
+    { id: 'z-ai/glm-5.3:free', name: 'Z.ai: GLM 5.3 (free)', contextLength: 1048576, recommended: true, note: 'Strong CJK phrasing (may rate-limit)' },
+  ];
+
+  let openRouterModelsCache: { at: number; models: OpenRouterFreeModel[] } | null = null;
+  const FREE_MODEL_ID_RE = /^[a-z0-9._~/-]+:free$/i;
+
+  const isAllowedFreeModelId = (raw: string): boolean => {
+    const id = raw.trim();
+    if (!id || id.length > 120) return false;
+    return id === 'openrouter/free' || FREE_MODEL_ID_RE.test(id);
+  };
+
+  async function getLiveOpenRouterFreeModels(): Promise<OpenRouterFreeModel[]> {
+    const now = Date.now();
+    if (openRouterModelsCache && now - openRouterModelsCache.at < 15 * 60_000) {
+      return openRouterModelsCache.models;
+    }
+    try {
+      const resp = await fetch('https://openrouter.ai/api/v1/models', {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const json = (await resp.json()) as {
+        data?: {
+          id?: string;
+          name?: string;
+          context_length?: number;
+          pricing?: { prompt?: string | number; completion?: string | number };
+        }[];
+      };
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      const recMap = new Map(OPENROUTER_RECOMMENDED_ORDER.map((r, i) => [r.id, { i, note: r.note }]));
+
+      const filtered: OpenRouterFreeModel[] = [];
+      for (const row of rows) {
+        const id = String(row?.id || '').trim();
+        if (!isAllowedFreeModelId(id)) continue;
+        const promptZero = Number(row?.pricing?.prompt ?? -1) === 0;
+        const compZero = Number(row?.pricing?.completion ?? -1) === 0;
+        if (id !== 'openrouter/free' && !(promptZero && compZero)) continue;
+        const rec = recMap.get(id);
+        filtered.push({
+          id,
+          name: String(row?.name || id).trim(),
+          contextLength: Number(row?.context_length || 0),
+          recommended: Boolean(rec),
+          note: rec?.note || 'Free OpenRouter model',
+        });
+      }
+
+      if (filtered.length === 0) return OPENROUTER_FALLBACK_FREE_MODELS;
+
+      filtered.sort((a, b) => {
+        const ar = recMap.get(a.id)?.i ?? 999;
+        const br = recMap.get(b.id)?.i ?? 999;
+        if (ar !== br) return ar - br;
+        return a.name.localeCompare(b.name);
+      });
+
+      openRouterModelsCache = { at: now, models: filtered };
+      return filtered;
+    } catch {
+      return openRouterModelsCache?.models || OPENROUTER_FALLBACK_FREE_MODELS;
+    }
+  }
+
+  function cleanDirectTranslationOutput(raw: string): string {
+    let out = String(raw || '').trim();
+    // Strip reasoning blocks emitted by some reasoning models
+    out = out.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    // Strip accidental markdown code fences
+    out = out.replace(/^```(?:\w+)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    // Strip common conversational prefixes
+    out = out.replace(/^(translation|terjemahan|translated text|hasil terjemahan)\s*[:：]\s*/i, '').trim();
+    // Strip single wrapping quotes only if both ends match
+    if (
+      (out.startsWith('"') && out.endsWith('"') && out.length > 2) ||
+      (out.startsWith('“') && out.endsWith('”') && out.length > 2)
+    ) {
+      out = out.slice(1, -1).trim();
+    }
+    return out;
+  }
+
+  app.get('/api/openrouter/models', async (_req, res) => {
+    const models = await getLiveOpenRouterFreeModels();
+    res.json({
+      configured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      models,
+    });
+  });
+
+  app.post('/api/openrouter/translate', async (req, res) => {
+    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        configured: false,
+        error: 'OPENROUTER_API_KEY belum ditambahkan di Settings > Secrets.',
+      });
+      return;
+    }
+
+    const text = String(req.body?.text || '').trim();
+    if (!text) {
+      res.status(400).json({ error: 'Masukkan teks yang ingin diterjemahkan.' });
+      return;
+    }
+    if (text.length > 1200) {
+      res.status(400).json({ error: 'Teks maksimal 1.200 karakter per terjemahan.' });
+      return;
+    }
+
+    const rawTarget = String(req.body?.targetLang || 'id').toLowerCase();
+    const targetLang: 'id' | 'en' | 'ja' =
+      rawTarget === 'en' ? 'en' : rawTarget === 'ja' ? 'ja' : 'id';
+
+    const requestedModels: string[] = Array.isArray(req.body?.models)
+      ? req.body.models.map((m: unknown) => String(m || '').trim()).filter(Boolean)
+      : [String(req.body?.model || 'google/gemma-4-31b-it:free').trim()];
+
+    const uniqueModels = Array.from(new Set(requestedModels)).slice(0, 3);
+    if (uniqueModels.length === 0 || !uniqueModels.every(isAllowedFreeModelId)) {
+      res.status(400).json({
+        error: 'Hanya model gratis OpenRouter (:free atau openrouter/free) yang diizinkan.',
+      });
+      return;
+    }
+
+    const targetLabel =
+      targetLang === 'id'
+        ? 'natural, accurate Indonesian (Bahasa Indonesia)'
+        : targetLang === 'en'
+        ? 'natural, accurate English'
+        : 'natural, accurate Japanese (日本語 with natural kanji and kana)';
+
+    const systemPrompt =
+      `You are a strict direct translation engine. Translate the user's text into ${targetLabel}. ` +
+      'Output ONLY the final translated text. Do NOT converse, greet, explain, romanize, add notes, or add quotation marks.';
+
+    const referer = String(process.env.APP_URL || '').trim();
+
+    const runOneModel = async (modelId: string) => {
+      const started = Date.now();
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'X-Title': 'NihongoFlash Direct Translator',
+        };
+        if (referer && /^https?:\/\//i.test(referer)) {
+          headers['HTTP-Referer'] = referer;
+        }
+
+        const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: modelId,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: text },
+            ],
+            temperature: 0.1,
+            max_tokens: 450,
+          }),
+          signal: AbortSignal.timeout(22000),
+        });
+
+        const latencyMs = Date.now() - started;
+        if (!resp.ok) {
+          let errMsg = `HTTP ${resp.status}`;
+          try {
+            const j = (await resp.json()) as { error?: { message?: string } | string };
+            if (typeof j?.error === 'string') errMsg = j.error;
+            else if (j?.error?.message) errMsg = j.error.message;
+          } catch {
+            // ignore
+          }
+          const quotaExhausted = resp.status === 429 || /rate limit|quota|429/i.test(errMsg);
+          return {
+            model: modelId,
+            ok: false,
+            latencyMs,
+            quotaExhausted,
+            error: errMsg.slice(0, 220),
+          };
+        }
+
+        const data = (await resp.json()) as {
+          model?: string;
+          choices?: { message?: { content?: string | { text?: string }[] } }[];
+        };
+        const rawContent = data?.choices?.[0]?.message?.content;
+        const contentStr = Array.isArray(rawContent)
+          ? rawContent.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+          : String(rawContent || '');
+        const translation = cleanDirectTranslationOutput(contentStr);
+        if (!translation) {
+          return {
+            model: modelId,
+            resolvedModel: data?.model || modelId,
+            ok: false,
+            latencyMs,
+            quotaExhausted: false,
+            error: 'Model mengembalikan teks kosong.',
+          };
+        }
+
+        return {
+          model: modelId,
+          resolvedModel: data?.model || modelId,
+          ok: true,
+          latencyMs,
+          translation,
+        };
+      } catch (err) {
+        const latencyMs = Date.now() - started;
+        const msg = err instanceof Error ? err.message : 'Request gagal';
+        return {
+          model: modelId,
+          ok: false,
+          latencyMs,
+          quotaExhausted: false,
+          error: /abort|timeout/i.test(msg) ? 'Timeout (model terlalu lama merespons).' : msg.slice(0, 220),
+        };
+      }
+    };
+
+    const results = await Promise.all(uniqueModels.map((m) => runOneModel(m)));
+    res.json({
+      configured: true,
+      targetLang,
+      results,
+    });
+  });
+
+  // 10b. Smart auto-routed OpenRouter free assistant (Google-Translate-simple + Keigo/Casual lookup)
+  app.post('/api/openrouter/assist', async (req, res) => {
+    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        configured: false,
+        error: 'OPENROUTER_API_KEY belum ditambahkan di Settings > Secrets.',
+      });
+      return;
+    }
+
+    const query = String(req.body?.query || '').trim();
+    if (!query) {
+      res.status(400).json({ error: 'Ketik kata atau kalimat dulu.' });
+      return;
+    }
+    if (query.length > 1000) {
+      res.status(400).json({ error: 'Maksimal 1.000 karakter.' });
+      return;
+    }
+
+    const isRegisterOrGrammarQuery =
+      /\b(keigo|sonkeigo|son\s*keigo|kenjougo|kenjōgo|teineigo|kasual|casual|sopan|formal|informal|bentuk|beda|bedanya|arti|artinya|cara baca|romaji|grammar|tata bahasa|bahasa halus|bahasa kasar|futsuu|futsuukei)\b/i.test(
+        query
+      );
+
+    // Server chooses the best active free model automatically & falls back seamlessly on 429/timeout/empty
+    const modelOrder = isRegisterOrGrammarQuery
+      ? [
+          'nvidia/nemotron-3-ultra-550b-a55b:free',
+          'particle-ai/particle-1:free',
+          'openrouter/free',
+          'liquid/lfm-3-1.7b:free',
+        ]
+      : [
+          'particle-ai/particle-1:free',
+          'nvidia/nemotron-3-ultra-550b-a55b:free',
+          'openrouter/free',
+          'liquid/lfm-3-1.7b:free',
+        ];
+
+    const systemPrompt = isRegisterOrGrammarQuery
+      ? 'Kamu adalah penerjemah dan kamus ekspres bahasa Jepang super ringkas untuk pelajar Indonesia. ' +
+        'Jawab langsung ke inti tanpa basa-basi atau salam. ' +
+        'Jika user menanyakan keigo/sonkeigo/kenjougo/kasual/sopan, tampilkan dengan format baris singkat:\n' +
+        'Kasual: <jepang> (<romaji>)\n' +
+        'Sopan: <jepang> (<romaji>)\n' +
+        'Sonkeigo: <jepang> (<romaji>)\n' +
+        'Kenjougo: <jepang> (<romaji>)\n' +
+        'Hanya sertakan baris yang relevan dan beri arti Indonesia singkat di akhir bila perlu. Jangan pakai markdown tebal/bintang berlebihan.'
+      : 'Kamu adalah mesin terjemahan instan seperti Google Translate untuk bahasa Jepang dan Indonesia/Inggris. ' +
+        'Jika input berbahasa Jepang, langsung terjemahkan ke Bahasa Indonesia yang natural. ' +
+        'Jika input berbahasa Indonesia atau Inggris, langsung terjemahkan ke Bahasa Jepang natural (tulis kanji/kana lalu romaji singkat di baris bawah jika membantu). ' +
+        'Jangan menyapa, jangan basa-basi, jangan beri penjelasan panjang. Langsung keluarkan hasilnya saja.';
+
+    const referer = String(process.env.APP_URL || '').trim();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      'X-Title': 'NihongoFlash Quick Translate',
+    };
+    if (referer && /^https?:\/\//i.test(referer)) {
+      headers['HTTP-Referer'] = referer;
+    }
+
+    for (const modelId of modelOrder) {
+      try {
+        const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: modelId,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: query },
+            ],
+            temperature: 0.15,
+            max_tokens: isRegisterOrGrammarQuery ? 500 : 350,
+          }),
+          signal: AbortSignal.timeout(14000),
+        });
+
+        if (!resp.ok) continue;
+
+        const data = (await resp.json()) as {
+          choices?: { message?: { content?: string | { text?: string }[] } }[];
+        };
+        const rawContent = data?.choices?.[0]?.message?.content;
+        const contentStr = Array.isArray(rawContent)
+          ? rawContent.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+          : String(rawContent || '');
+        const answer = cleanDirectTranslationOutput(contentStr);
+        if (!answer) continue;
+
+        res.json({
+          ok: true,
+          answer,
+          kind: isRegisterOrGrammarQuery ? 'register' : 'translate',
+        });
+        return;
+      } catch {
+        // Silently try the next free model in the fallback chain
+      }
+    }
+
+    res.status(502).json({
+      ok: false,
+      error: 'Semua model gratis sedang sibuk sebentar. Coba kirim ulang beberapa detik lagi ya.',
+    });
+  });
+
   // Vite / Static Frontend
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

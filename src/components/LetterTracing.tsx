@@ -30,6 +30,7 @@ interface LetterTracingProps {
   onLogStudyMinutes?: (mins: number) => void;
   onBack?: () => void;
   backLabel?: string;
+  compact?: boolean;
 }
 
 function detectScript(ch: string): ScriptKind {
@@ -79,6 +80,7 @@ export const LetterTracing: React.FC<LetterTracingProps> = ({
   onLogStudyMinutes,
   onBack,
   backLabel,
+  compact = false,
 }) => {
   const isMobile = layoutMode === 'mobile';
   const defaultChar = initialChar || 'あ';
@@ -335,6 +337,7 @@ export const LetterTracing: React.FC<LetterTracingProps> = ({
         </div>
       )}
       {/* Header & Script Switcher */}
+      {!compact && (
       <div className="bg-white rounded-3xl p-4 sm:p-5 border border-zinc-200 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -402,6 +405,7 @@ export const LetterTracing: React.FC<LetterTracingProps> = ({
           ))}
         </div>
       </div>
+      )}
 
       {/* Tactile Tracing Board (Inspired by Letter Tracing Video) */}
       <div className="bg-[#FFFBEB] rounded-3xl p-4 sm:p-6 border-2 border-[#FFD21E] space-y-4">

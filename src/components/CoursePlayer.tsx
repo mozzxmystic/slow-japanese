@@ -32,6 +32,10 @@ import { MediaRenderer } from './MediaRenderer';
 import { CourseThumbnail } from './CourseThumbnail';
 import { KanjiStrokeDemo } from './KanjiStrokeDemo';
 import { SentenceRomaji } from './SentenceRomaji';
+import { SpeakingPracticeCard } from './SpeakingPracticeCard';
+import { KanaLessonPlayer } from './KanaLessonPlayer';
+import { KanaBlueprintIntro } from './KanaBlueprintIntro';
+import { KANA_INTRO_LESSON_ID, KANA_LESSON_META_MAP } from '../data/kanaCourse';
 import {
   buildLessonSections,
   mediaMatchesSection,
@@ -634,6 +638,26 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
         );
       })()}
 
+      {activeSection?.kind === 'grammar' && (() => {
+        const speakingItems = (activeSection.item.examples || [])
+          .filter((ex) => ex.ja && /[\u3040-\u30ff\u4e00-\u9faf]/.test(ex.ja))
+          .map((ex, ei, arr) => ({
+            id: `${activeLesson.id}-g-${activeSection.item.id || safeSectionIndex}-${ei}`,
+            ja: ex.ja,
+            furigana: ex.furigana,
+            en: ex.en,
+            label: `${activeSection.item.pattern} · Contoh ${ei + 1}/${arr.length}`,
+          }));
+        if (speakingItems.length === 0) return null;
+        return (
+          <SpeakingPracticeCard
+            lessonKey={`${activeLesson.id}-grammar-${activeSection.item.id || safeSectionIndex}`}
+            title={`Latihan Bicara · JLPT ${course.level}`}
+            items={speakingItems}
+          />
+        );
+      })()}
+
       {activeSection?.kind === 'vocab' && (() => {
         const v = activeSection.item;
         return (
@@ -695,7 +719,71 @@ export const CoursePlayer: React.FC<CoursePlayerProps> = ({
         );
       })()}
 
-      {activeSection?.kind === 'text' && (
+      {activeSection?.kind === 'vocab' && (() => {
+        const v = activeSection.item;
+        const exampleItems = (v.examples || [])
+          .filter((ex) => ex.ja && /[\u3040-\u30ff\u4e00-\u9faf]/.test(ex.ja))
+          .map((ex, ei, arr) => ({
+            id: `${activeLesson.id}-v-${v.id || safeSectionIndex}-ex-${ei}`,
+            ja: ex.ja,
+            furigana: ex.furigana,
+            en: ex.en,
+            label: `${v.word} · Contoh ${ei + 1}/${arr.length}`,
+          }));
+        const fallbackWordItem =
+          v.word && /[\u3040-\u30ff\u4e00-\u9faf]/.test(v.word)
+            ? [
+                {
+                  id: `${activeLesson.id}-v-${v.id || safeSectionIndex}-word`,
+                  ja: v.word,
+                  furigana:
+                    v.reading && /[\u4e00-\u9faf]/.test(v.word)
+                      ? `{${v.word}|${v.reading}}`
+                      : v.word,
+                  en: v.meanings.join(', '),
+                  label: `Kosakata · ${course.level}`,
+                },
+              ]
+            : [];
+        const speakingItems = exampleItems.length > 0 ? exampleItems : fallbackWordItem;
+        if (speakingItems.length === 0) return null;
+        return (
+          <SpeakingPracticeCard
+            lessonKey={`${activeLesson.id}-vocab-${v.id || safeSectionIndex}`}
+            title={`Latihan Bicara · JLPT ${course.level}`}
+            items={speakingItems}
+          />
+        );
+      })()}
+
+      {activeLesson.id === KANA_INTRO_LESSON_ID ? (
+        <KanaBlueprintIntro
+          layoutMode={layoutMode}
+          onStartFirstLesson={() => {
+            if (!completedLessons[activeLesson.id]) {
+              onToggleLessonComplete(course.id, activeLesson.id);
+            }
+            if (nextLesson) {
+              openLesson(nextLesson.id);
+            }
+          }}
+        />
+      ) : KANA_LESSON_META_MAP.has(activeLesson.id) ? (
+        <KanaLessonPlayer
+          meta={KANA_LESSON_META_MAP.get(activeLesson.id)!}
+          isCompleted={Boolean(completedLessons[activeLesson.id])}
+          hasNextLesson={Boolean(nextLesson)}
+          layoutMode={layoutMode}
+          onCompleteAndNext={() => {
+            if (!completedLessons[activeLesson.id]) {
+              onToggleLessonComplete(course.id, activeLesson.id);
+            }
+            if (nextLesson) {
+              openLesson(nextLesson.id);
+            }
+          }}
+        />
+      ) : activeSection?.kind === 'text' && (
         <div className="rounded-2xl bg-[#FAF9F5] border border-zinc-200 p-4">
           <FuriganaText
             text={activeSection.text}

@@ -1297,7 +1297,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
       ? 'Back to Kanji Finder'
       : tracingReturnTarget?.tab === 'dictionary'
       ? 'Back to Word Library'
-      : 'Back to Learn';
+      : 'Back to Library';
 
   return (
     <div className="space-y-4 pb-6">
@@ -1312,7 +1312,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Learn</span>
+              <span>Back to Library</span>
             </button>
 
             <div className="flex gap-1.5">
@@ -1354,7 +1354,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Learn</span>
+              <span>Back to Library</span>
             </button>
 
             <button
@@ -1387,7 +1387,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>{finderReturnToKanji ? 'Back to Kanji Library' : 'Back to Learn'}</span>
+              <span>{finderReturnToKanji ? 'Back to Kanji Library' : 'Back to Library'}</span>
             </button>
 
             <button
@@ -1437,7 +1437,7 @@ export const LearnLibrary: React.FC<LearnLibraryProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-xs font-bold text-zinc-900 flex items-center gap-1.5"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Learn</span>
+              <span>Back to Library</span>
             </button>
 
             <button

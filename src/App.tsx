@@ -27,6 +27,8 @@ import { SplashScreen } from './components/SplashScreen';
 import { MobileAppShell, type MobileTab } from './components/mobile/MobileAppShell';
 import { DesktopAppShell, type DesktopTab } from './components/desktop/DesktopAppShell';
 import { startSilentListeningPrefetch } from './utils/listeningAudioCache';
+import { FloatingTranslateBubble } from './components/FloatingTranslateBubble';
+import { STARTER_KANA_COURSE } from './data/kanaCourse';
 
 type WorkspaceMode = 'student' | 'studio';
 
@@ -185,7 +187,7 @@ function LMSApp() {
     const cleanCustom = customCourses.filter((c) => !c.title.includes('(Studio Edition)'));
     const customIds = new Set(cleanCustom.map((c) => c.id));
     const nonOverriddenOpenJlpt = openJlptCourses.filter((c) => !customIds.has(c.id));
-    return [...cleanCustom, ...nonOverriddenOpenJlpt];
+    return [STARTER_KANA_COURSE, ...cleanCustom, ...nonOverriddenOpenJlpt];
   }, [customCourses, openJlptCourses]);
 
   const handleLogStudyMinutes = useCallback(
@@ -418,6 +420,7 @@ function LMSApp() {
             onShowSplash={() => setShowSplash(true)}
             isEmbeddedPreview={true}
           />
+          {!showSplash && <FloatingTranslateBubble contained />}
         </div>
       </div>
     </div>
@@ -485,6 +488,7 @@ function LMSApp() {
       <div className={workspaceMode === 'studio' ? 'hidden' : 'block'}>
         {studentShell}
       </div>
+      {!showSplash && !phonePreview && <FloatingTranslateBubble />}
     </>
   );
 }

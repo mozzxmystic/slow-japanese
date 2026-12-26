@@ -16,6 +16,7 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Swords,
   User as UserIcon,
 } from 'lucide-react';
 import type {
@@ -216,7 +217,7 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
               onClick={() => openLearn('hub')}
               className="text-xs font-semibold text-zinc-600 hover:text-zinc-900"
             >
-              Open Learn Hub
+              Open Library
             </button>
           </div>
 
@@ -311,19 +312,28 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
             </div>
 
             <div
-              onClick={() => openGames('hub')}
-              className="bg-white rounded-2xl p-5 border border-zinc-200 hover:border-zinc-900 cursor-pointer transition-colors flex flex-col justify-between gap-3"
+              onClick={() => openGames('rpg')}
+              className="bg-[#11110E] rounded-2xl p-5 border border-zinc-950 hover:border-[#FFD21E] cursor-pointer transition-colors flex flex-col justify-between gap-3 text-white"
             >
-              <div>
-                <div className="text-xs font-medium text-zinc-500">Flashcards · Duck Hunt · Tracing</div>
-                <div className="text-base font-bold text-zinc-900 mt-1">Japanese Games Hub</div>
-                <p className="text-xs text-zinc-600 mt-1">
-                  Flip Kanji & Jukugo flashcards, shoot matching ducks, or earn 3 tracing stars.
-                </p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-[#FFD21E]">NEW · Turn-Based Pixel RPG</div>
+                  <div className="text-base font-bold text-white mt-1 flex items-center gap-1.5">
+                    <Swords className="w-4 h-4 text-[#FFD21E]" />
+                    <span>Flash Rider RPG</span>
+                  </div>
+                  <p className="text-xs text-zinc-300 mt-1">
+                    Unlock Dual Kana Blades, forms &amp; N5 skills (火・水・川・木・風) by clearing lessons.
+                  </p>
+                </div>
+                <img
+                  src="/assets/aistudio/image_787da845_2abbac01.jpg"
+                  alt="Flash Rider"
+                  referrerPolicy="no-referrer"
+                  className="w-12 h-14 rounded-xl bg-white object-contain object-top border border-[#FFD21E] shrink-0"
+                />
               </div>
-              <div className="text-xs font-bold text-amber-700 tabular-nums">
-                High Score: {stats.duckHighScore} pts →
-              </div>
+              <div className="text-xs font-bold text-[#FFD21E]">Play Quest →</div>
             </div>
 
             <div
@@ -686,6 +696,9 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
           <GamesHub
             highScore={stats.duckHighScore}
             masteredKanji={masteredKanji}
+            completedLessons={completedLessons}
+            allCourses={allCourses}
+            quizzesCompleted={stats.quizzesCompleted}
             initialGame={gameInitialKind}
             initialGameNonce={gameNavNonce}
             isVisible={!showCourseOverlay && activeTab === 'games'}
@@ -709,8 +722,8 @@ export const DesktopAppShell: React.FC<DesktopAppShellProps> = ({
 
   const sidebarLinks: { id: DesktopTab; label: string; icon: React.ReactNode }[] = [
     { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
-    { id: 'learn', label: 'Learn', icon: <GraduationCap className="w-4 h-4" /> },
-    { id: 'mycourses', label: 'Courses N5–N1', icon: <BookOpen className="w-4 h-4" /> },
+    { id: 'learn', label: 'Library', icon: <GraduationCap className="w-4 h-4" /> },
+    { id: 'mycourses', label: 'Courses (0→N1)', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'games', label: 'Games', icon: <Gamepad2 className="w-4 h-4" /> },
     { id: 'exams', label: 'JLPT Exams', icon: <FileCheck2 className="w-4 h-4" /> },
     { id: 'profile', label: 'Profile', icon: <UserIcon className="w-4 h-4" /> },

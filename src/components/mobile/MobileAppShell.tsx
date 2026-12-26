@@ -19,6 +19,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Swords,
   User as UserIcon,
 } from 'lucide-react';
 import type {
@@ -875,6 +876,9 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           <GamesHub
             highScore={stats.duckHighScore}
             masteredKanji={masteredKanji}
+            completedLessons={completedLessons}
+            allCourses={allCourses}
+            quizzesCompleted={stats.quizzesCompleted}
             initialGame={gameInitialKind}
             initialGameNonce={gameNavNonce}
             isVisible={!showCourseOverlay && activeTab === 'games'}
@@ -927,7 +931,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
         }`}
       >
         <GraduationCap className="w-5 h-5" />
-        <span className="text-[10px] font-bold mt-0.5">Learn</span>
+        <span className="text-[10px] font-bold mt-0.5">Library</span>
       </button>
 
       {/* Center Elevated Marigold Courses Button */}
@@ -938,24 +942,28 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           onChangeTab('courses');
         }}
         className="flex flex-col items-center -mt-6"
+        aria-label="Courses"
       >
-        <div className="w-12 h-12 rounded-full bg-[#FFD21E] border-4 border-white shadow-md flex items-center justify-center text-zinc-950">
+        <div
+          className={`w-12 h-12 rounded-full border-4 border-white shadow-md flex items-center justify-center transition-transform active:scale-95 ${
+            activeTab === 'courses' && !openCourseId
+              ? 'bg-zinc-950 text-[#FFD21E] ring-2 ring-[#FFD21E]'
+              : 'bg-[#FFD21E] text-zinc-950'
+          }`}
+        >
           <BookOpen className="w-5 h-5" />
         </div>
-        <span className="text-[10px] font-bold text-zinc-800 mt-0.5">Courses</span>
+        <span className="text-[10px] font-extrabold text-zinc-900 mt-0.5">Courses</span>
       </button>
 
       <button
         type="button"
-        onClick={() => {
-          onOpenCourse(null);
-          onChangeTab('games');
-        }}
+        onClick={() => openGamesSection('hub')}
         className={`min-h-[44px] flex flex-col items-center justify-center px-2 ${
           activeTab === 'games' && !openCourseId ? 'text-zinc-950' : 'text-zinc-400'
         }`}
       >
-        <Gamepad2 className="w-5 h-5" />
+        <Swords className="w-5 h-5" />
         <span className="text-[10px] font-bold mt-0.5">Games</span>
       </button>
 

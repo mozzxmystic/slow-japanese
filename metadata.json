@@ -1,6 +1,6 @@
 {
   "name": "KiiroNihongo — JLPT N5–N1 Japanese LMS & Studio",
   "description": "Responsive Japanese Learning Management System for JLPT N5–N1 powered by OpenJLPT, KanjiAPI.dev, and open JLPT exam banks with Kanji flashcards, Duck Hunt minigame, and a separated CMS studio.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
